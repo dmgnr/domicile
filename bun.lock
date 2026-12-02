@@ -1039,6 +1039,7 @@
       "version": "1.3.0",
       "dependencies": {
         "@cprussin/option-result": "catalog:",
+        "@domicile-desktop/app-history": "workspace:*",
         "@domicile-desktop/component-library": "workspace:*",
         "@domicile-desktop/manganese-address": "workspace:*",
         "@domicile-desktop/manganese-bar": "workspace:*",

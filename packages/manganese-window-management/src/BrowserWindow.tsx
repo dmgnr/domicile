@@ -48,6 +48,7 @@ import { AddressBar } from "./browser/AddressBar";
 import { AppAddress } from "./browser/AppAddress";
 import { AppMenuBar } from "./browser/AppMenuBar";
 import { AppPopupMenu } from "./browser/AppPopupMenu";
+import { LaunchingAddressTab } from "./browser/address-apps";
 import { leftOrigin } from "./browser/app-origin";
 import { BrowserCommand, browserCommandFor } from "./browser/browser-command";
 import { FindBar } from "./browser/FindBar";
@@ -60,6 +61,9 @@ import { PageTooltip } from "./browser/PageTooltip";
 import { PageViews } from "./browser/PageViews";
 import { pageHistoryFor } from "./browser/page-history";
 import { choosePageCommand, pageMenuFor } from "./browser/page-menu";
+import { stockHistory } from "./browser/stock-history";
+import { useAddressHistory } from "./browser/useAddressHistory";
+import { useAddressTabs } from "./browser/useAddressTabs";
 import { useAppMenuBar } from "./browser/useAppMenuBar";
 import { useAppMessageBox } from "./browser/useAppMessageBox";
 import { useAppPopupMenu } from "./browser/useAppPopupMenu";
@@ -69,10 +73,12 @@ import {
   usePinnedSite,
   useProfileExtensions,
 } from "./browser/useBrowserProfile";
+import type { Suggest } from "./browser/useBrowserSuggestions";
 import { useFileRequest } from "./browser/useFileRequest";
 import { usePageMenu } from "./browser/usePageMenu";
 import { useSitePermissions } from "./browser/useSitePermissions";
 import { useZoomPopup } from "./browser/useZoomPopup";
+import { suggestWebSearch } from "./browser/web-search-suggestions";
 import { ZoomPanel } from "./browser/ZoomPanel";
 import { zoomedIn, zoomedOut } from "./browser/zoom-steps";
 import { endsOwnAnimation } from "./own-animation";
@@ -192,6 +198,7 @@ type Props = {
    * `WEBVIEW_FOCUS_REQUEST_EVENT`.
    */
   onFocusRequest: () => void;
+  onSwitchTab?: ((id: string) => void) | undefined;
   onPageFullscreen: (fullscreen: boolean) => void;
   /**
    * Called when the user moves focus into this window (page or address bar).
@@ -269,6 +276,7 @@ export const BrowserWindow = ({
   motion,
   onDescription,
   onFocusRequest,
+  onSwitchTab,
   onIcon,
   onMotionEnded,
   onPageFullscreen,
@@ -291,6 +299,7 @@ export const BrowserWindow = ({
   const unclickable = covered || behindPanel;
   // `null` because React passes `null` to a callback ref on unmount.
   const [view, setView] = useState<HTMLWebViewElement | null>(null);
+  const launching = useContext(LaunchingAddressTab) === `browser:${window}`;
   /** The page and the app's views over it, whose keys bubble up to it. */
   const [page, setPage] = useState<HTMLDivElement | null>(null);
   // The whole window, used to check whether focus is inside it and to ease it
@@ -322,7 +331,33 @@ export const BrowserWindow = ({
   // the shell did not start (links, redirects, form posts).
   const shown = useShownPage(view);
   const address = addressOf(shown.url, sent);
+  const addressField = useRef<HTMLInputElement>(null);
+  const focusBlankAddress = useRef(start === "about:blank");
+  const blank = address === "about:blank";
+  const addressTabs = useAddressTabs(domicile.browser, window, onSwitchTab);
+  const addressWindow = domicile.browser.windows?.find(
+    ({ id }) => id === window,
+  );
+  const addressHistory = useAddressHistory(addressWindow);
+  const suggest = useMemo(() => {
+    const suggestions = domicile.browser.suggestions;
+    return suggestions === undefined
+      ? undefined
+      : (...args: Parameters<Suggest>) => suggestions(window, ...args);
+  }, [domicile, window]);
+  const suggestSearch = useMemo(
+    () => (isPrivate ? undefined : suggestWebSearch(domicile.processes)),
+    [domicile.processes, isPrivate],
+  );
   const pageProfile = useBrowserProfile(domicile, window);
+  const useStockHistory =
+    !isPrivate &&
+    addressWindow?.partition === "" &&
+    pageProfile?.profile.isDefault === true;
+  const suggestHistory = useMemo(
+    () => (useStockHistory ? stockHistory(domicile.processes) : undefined),
+    [domicile.processes, useStockHistory],
+  );
   const pinned = usePinnedSite(domicile, address);
   const profileExtensions = useProfileExtensions(
     domicile,
@@ -656,17 +691,24 @@ export const BrowserWindow = ({
   // - Skips the page if focus is already in this window. Otherwise a click in
   //   the address bar would have its focus pulled into the page.
   // - Focuses the file picker or the page's dialog instead while one is open,
-  //   since the page is waiting on it.
+  //   since the page is waiting on it. A new blank tab focuses its address.
   useEffect(() => {
     if (holdsKeyboard && view !== null) {
       domicile.windows.focusShell();
       if (waiting !== null) {
         focusOwn(waiting);
+      } else if (
+        blank &&
+        focusBlankAddress.current &&
+        addressField.current !== null
+      ) {
+        focusBlankAddress.current = false;
+        focusOwn(addressField.current);
       } else if (!holdsFocus(element.current)) {
         focusOwn(view);
       }
     }
-  }, [domicile, focusOwn, holdsKeyboard, view, waiting]);
+  }, [blank, domicile, focusOwn, holdsKeyboard, view, waiting]);
 
   // Takes the keyboard back for the file picker or the page's dialog when the
   // waiting page takes focus. The PDF viewer refocuses its own button after
@@ -759,6 +801,7 @@ export const BrowserWindow = ({
       // `<webview>` the property would not update the DOM.
       loaded.setAttribute("src", url);
       setSent(url);
+      focusOwn(loaded);
     });
   };
 
@@ -830,12 +873,26 @@ export const BrowserWindow = ({
         {hasAddressBar && (
           <AddressBar
             address={address}
+            addressRef={addressField}
+            blankTab={
+              blank && start === "about:blank" && view !== null
+                ? {
+                    stillBlank: () =>
+                      view.isConnected &&
+                      (view.getAttribute("src") ?? "about:blank") ===
+                        "about:blank",
+                    tab: `browser:${window}`,
+                  }
+                : undefined
+            }
+            bookmarkProfile={addressWindow?.profile}
             canGoBack={canGoBack}
             canGoForward={canGoForward}
             // Cheap, so read each render rather than memoized with the view.
             history={view === null ? undefined : pageHistoryFor(view)}
             holdZoom={zoomShown}
             isPrivate={isPrivate}
+            launching={launching}
             loading={loading}
             loadProgress={loadProgress}
             mediaDevices={mediaDevices}
@@ -875,6 +932,9 @@ export const BrowserWindow = ({
             onZoomReset={() => {
               run(BrowserCommand.ZoomReset);
             }}
+            opening={
+              blank && (motion === "opening" || motion === "opening-tab")
+            }
             permissionRequest={permissionRequest}
             profile={
               pageProfile === undefined
@@ -918,7 +978,12 @@ export const BrowserWindow = ({
             }
             security={shown.security}
             sitePermissions={sitePermissions}
+            suggest={suggest}
+            suggestHistory={suggestHistory}
+            suggestSearch={suggestSearch}
+            tabs={addressTabs}
             visited={shown.visited}
+            visits={addressHistory}
             zoom={zoom}
           />
         )}

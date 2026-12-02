@@ -4,6 +4,80 @@ import { AppReuse } from "./browser";
 import { desktop } from "./desktop";
 
 describe("browser", () => {
+  it("delivers a parsed partial result before the final suggestions", async () => {
+    const fake = new FakeDomicileHost();
+    const local = {
+      description: "Example page",
+      label: "example.com",
+      search: false,
+      url: "https://example.com/",
+    };
+    const remote = {
+      description: "",
+      label: "example search",
+      search: true,
+      url: "https://example.com/search",
+    };
+    const final = Promise.withResolvers<string>();
+    const host = new Proxy(fake.host, {
+      get: (target, key, receiver): unknown => {
+        if (key === "browserSuggestions") {
+          return (
+            _id: string,
+            _query: string,
+            update?: (json: string) => void,
+          ) => {
+            update?.(JSON.stringify([local]));
+            return final.promise;
+          };
+        } else {
+          return Reflect.get(target, key, receiver);
+        }
+      },
+    });
+    const partial = Promise.withResolvers<readonly unknown[]>();
+    const result = desktop(host).browser.suggestions?.(
+      "window",
+      "example",
+      partial.resolve,
+    );
+    expect(
+      await Promise.race([
+        partial.promise,
+        Promise.resolve("no partial result"),
+      ]),
+    ).toEqual([local]);
+    final.resolve(JSON.stringify([local, remote]));
+    await expect(result).resolves.toEqual([local, remote]);
+  });
+
+  it("asks Chromium for ranked suggestions by window id", async () => {
+    const fake = new FakeDomicileHost();
+    const rows = [
+      {
+        description: "Example page",
+        label: "example.com",
+        search: false,
+        url: "https://example.com/",
+      },
+    ];
+    const host = new Proxy(fake.host, {
+      get: (target, key, receiver): unknown => {
+        if (key === "browserSuggestions") {
+          return (id: string, query: string) => {
+            expect([id, query]).toEqual(["window", "example"]);
+            return Promise.resolve(JSON.stringify(rows));
+          };
+        } else {
+          return Reflect.get(target, key, receiver);
+        }
+      },
+    });
+    await expect(
+      desktop(host).browser.suggestions?.("window", "example"),
+    ).resolves.toEqual(rows);
+  });
+
   it("lists nothing until the browser has", () => {
     expect(
       desktop(new FakeDomicileHost().host).browser.windows,

@@ -1,9 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { ConnectionSafety } from "@domicile-desktop/manganese-address/connection-safety";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { css } from "../../styled-system/css";
 import { AddressBar } from "./AddressBar";
+import { AddressApps } from "./address-apps";
+import { AddressBookmarks } from "./address-bookmarks";
 import type { PageHistoryChoice } from "./page-history";
 
 /** Shared props; each case overrides what it tests. */
@@ -46,6 +55,470 @@ const middleClick = (): MouseEvent =>
   new MouseEvent("auxclick", { bubbles: true, button: 1 });
 
 describe("AddressBar", () => {
+  it("adds older history to immediate local matches without sending the keyword", async () => {
+    const asked: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggestHistory={(query) => {
+          asked.push(query);
+          return Promise.resolve([
+            {
+              title: "Music archive",
+              url: "https://archive.example.com/music",
+            },
+          ]);
+        }}
+        visits={[{ title: "Music guide", url: "https://example.com/music" }]}
+      />,
+    );
+    await userEvent.type(address(), "@history music");
+    expect(screen.getByRole("option", { name: /Music guide/ })).toBeVisible();
+    expect(
+      await screen.findByRole("option", { name: /Music archive/ }),
+    ).toBeVisible();
+    expect(asked).toEqual(["music"]);
+  });
+
+  it("filters previous suggestions while the next query is pending", async () => {
+    const next = Promise.withResolvers<string[]>();
+    const opened: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        onNavigate={(url) => {
+          opened.push(url);
+        }}
+        suggestSearch={async (query) =>
+          query === "pow" ? ["power tool", "power outage"] : next.promise
+        }
+      />,
+    );
+    await userEvent.type(address(), "pow");
+    await screen.findByRole("option", { name: /power tool/ });
+    await userEvent.type(address(), " tl");
+    expect(screen.getByRole("option", { name: /power tool/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /power outage/ })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    expect(opened).toEqual(["https://google.com/search?q=pow%20tl"]);
+  });
+
+  it("shows local history and web suggestions without waiting for Chromium", async () => {
+    const { promise, resolve } = Promise.withResolvers<string[]>();
+    const chromium = Promise.withResolvers<[]>();
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggest={() => chromium.promise}
+        suggestSearch={() => promise}
+        visits={[{ title: "Music guide", url: "https://example.com/music" }]}
+      />,
+    );
+    await userEvent.type(address(), "music");
+    expect(screen.getByRole("option", { name: /Music guide/ })).toBeVisible();
+    resolve(["music theory"]);
+    expect(
+      await screen.findByRole("option", { name: /music theory/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("option", { name: /Music guide/ })).toBeVisible();
+  });
+
+  it("searches configured bookmarks without sending the keyword to Chromium", async () => {
+    const queries: string[] = [];
+    const opened: string[] = [];
+    render(
+      <AddressBookmarks
+        value={[
+          { name: "Music guide", url: "https://example.com/guide" },
+          { name: "News", url: "https://example.com/news" },
+          {
+            name: "Music elsewhere",
+            profile: "personal",
+            url: "https://example.com/other",
+          },
+        ]}
+      >
+        <AddressBar
+          {...BAR}
+          address="about:blank"
+          bookmarkProfile="work"
+          onNavigate={(url) => {
+            opened.push(url);
+          }}
+          suggest={(query) => {
+            queries.push(query);
+            return Promise.resolve([]);
+          }}
+        />
+      </AddressBookmarks>,
+    );
+
+    await userEvent.type(address(), "@bookmarks music");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await userEvent.keyboard("{Enter}");
+
+    expect(opened).toEqual(["https://example.com/guide"]);
+    expect(queries).toEqual([]);
+  });
+
+  it("switches to a matching tab without searching the web", async () => {
+    const switched: string[] = [];
+    const navigated: string[] = [];
+    const queried: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        onNavigate={(url) => {
+          navigated.push(url);
+        }}
+        suggest={(query) => {
+          queried.push(query);
+          return Promise.resolve([]);
+        }}
+        tabs={[
+          {
+            switchTo: () => {
+              switched.push("music");
+            },
+            title: "YouTube Music",
+            url: "https://music.youtube.com/",
+          },
+          {
+            switchTo: () => {
+              switched.push("docs");
+            },
+            title: "Docs",
+            url: "https://docs.example.com/",
+          },
+        ]}
+      />,
+    );
+    await userEvent.clear(address());
+    await userEvent.type(address(), "@tabs music");
+
+    expect(screen.getByRole("option", { name: /YouTube Music/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Docs/ })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+
+    expect(switched).toEqual(["music"]);
+    expect(navigated).toEqual([]);
+    expect(queried).toEqual([]);
+    expect(address()).toHaveValue(BAR.address);
+  });
+
+  it("completes a visited address and opens it on Enter without Chromium", async () => {
+    const opened: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        onNavigate={(url) => {
+          opened.push(url);
+        }}
+        visits={[{ title: "YouTube Music", url: "https://music.youtube.com/" }]}
+      />,
+    );
+
+    await userEvent.type(address(), "mus");
+    expect(address()).toHaveValue("music.youtube.com");
+    expect(address().selectionStart).toBe(3);
+    expect(address().selectionEnd).toBe("music.youtube.com".length);
+    await userEvent.keyboard("{Enter}");
+    expect(opened).toEqual(["https://music.youtube.com/"]);
+  });
+
+  it("selects Chromium's inline suffix without turning it into a new query", async () => {
+    const asked: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggest={(query) => {
+          asked.push(query);
+          return Promise.resolve([
+            {
+              defaultMatch: true,
+              description: "YouTube Music",
+              inlineCompletion: "ic.youtube.com",
+              label: "music.youtube.com",
+              search: false,
+              url: "https://music.youtube.com/",
+            },
+          ]);
+        }}
+      />,
+    );
+    await userEvent.type(address(), "mus");
+    await screen.findByRole("option", { name: /YouTube Music/ });
+    expect(address()).toHaveValue("music.youtube.com");
+    expect(address().selectionStart).toBe(3);
+    expect(address().selectionEnd).toBe("music.youtube.com".length);
+    expect(asked).toEqual(["mus"]);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(address()).toHaveValue("music.youtube.com");
+    expect(address().selectionStart).toBe("music.youtube.com".length);
+    expect(address().selectionEnd).toBe("music.youtube.com".length);
+  });
+
+  it("opens Chromium's default even when another match arrives first", async () => {
+    const opened: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        onNavigate={(url) => {
+          opened.push(url);
+        }}
+        suggest={async () => [
+          {
+            defaultMatch: false,
+            description: "YouTube Music",
+            label: "music.youtube.com",
+            search: false,
+            url: "https://music.youtube.com/",
+          },
+          {
+            defaultMatch: true,
+            description: "",
+            label: "mus",
+            search: true,
+            url: "https://search.example/?q=mus",
+          },
+        ]}
+      />,
+    );
+    await userEvent.type(address(), "mus");
+    await screen.findByRole("option", { name: /YouTube Music/ });
+    await userEvent.keyboard("{Enter}");
+    expect(opened).toEqual(["https://search.example/?q=mus"]);
+  });
+
+  it("does not take a Chromium result that is ineligible as a default", async () => {
+    const opened: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        onNavigate={(url) => {
+          opened.push(url);
+        }}
+        suggest={async () => [
+          {
+            defaultMatch: false,
+            description: "YouTube Music",
+            label: "music.youtube.com",
+            search: false,
+            url: "https://music.youtube.com/",
+          },
+        ]}
+      />,
+    );
+    await userEvent.type(address(), "mus");
+    await screen.findByRole("option", { name: /YouTube Music/ });
+    await userEvent.keyboard("{Enter}");
+    expect(opened).toHaveLength(1);
+    expect(new URL(opened[0] ?? "").searchParams.get("q")).toBe("mus");
+  });
+
+  it("shows history while Chromium is still waiting for the final suggestions", async () => {
+    const final = Promise.withResolvers<[]>();
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggest={(_query, update) => {
+          update?.([
+            {
+              description: "Local history page",
+              label: "example.com",
+              search: false,
+              url: "https://example.com/",
+            },
+          ]);
+          return final.promise;
+        }}
+      />,
+    );
+    await userEvent.type(address(), "exam");
+    expect(
+      await screen.findByRole("option", { name: /Local history page/ }),
+    ).toBeVisible();
+    await act(async () => {
+      final.resolve([]);
+      await final.promise;
+    });
+  });
+
+  it("uses Chromium's ranked results instead of the local history fallback", async () => {
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggest={(query) =>
+          Promise.resolve(
+            query === "example"
+              ? [
+                  {
+                    description: "Visited in this profile",
+                    label: "A Chromium match",
+                    search: false,
+                    url: "https://example.com/history",
+                  },
+                ]
+              : [],
+          )
+        }
+      />,
+    );
+    await userEvent.type(address(), "example");
+    expect(
+      await screen.findByRole("option", { name: /A Chromium match/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: /example.*Search/i }),
+    ).toBeNull();
+  });
+
+  it("shows the history title first and the matching address beside it", async () => {
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        suggest={async () => [
+          {
+            description: "YouTube Music",
+            label: "music.youtube.com",
+            search: false,
+            url: "https://music.youtube.com/",
+          },
+        ]}
+      />,
+    );
+    await userEvent.type(address(), "mus");
+    expect(
+      await screen.findByRole("option", {
+        name: "YouTube Music music.youtube.com",
+      }),
+    ).toBeVisible();
+
+    await userEvent.clear(address());
+    await userEvent.type(address(), "music.youtube.com");
+    expect(
+      await screen.findByRole("option", {
+        name: "YouTube Music music.youtube.com",
+      }),
+    ).toBeVisible();
+  });
+
+  it("offers apps on focus but keeps a partial app match below the typed search", async () => {
+    const picked: string[] = [];
+    render(
+      <AddressApps
+        value={() =>
+          Promise.resolve([
+            {
+              launch: (blank) => {
+                picked.push(blank?.tab ?? "no blank tab");
+              },
+              name: "Discord",
+            },
+          ])
+        }
+      >
+        <AddressBar
+          {...BAR}
+          address="about:blank"
+          blankTab={{ stillBlank: () => true, tab: "browser:new" }}
+          visited={[]}
+        />
+      </AddressApps>,
+    );
+    act(() => {
+      address().focus();
+    });
+    expect(
+      await screen.findByRole("option", { name: /Discord/ }),
+    ).toBeVisible();
+    await userEvent.keyboard("disc");
+    expect(address()).toHaveValue("disc");
+    expect(
+      await screen.findByRole("option", { name: /disc.*Search/i }),
+    ).toBeVisible();
+    const app = await screen.findByRole("option", { name: "Discord App" });
+    expect(screen.getAllByRole("option")[0]).not.toBe(app);
+    await userEvent.click(app);
+    expect(picked).toEqual(["browser:new"]);
+  });
+
+  it("waits for the opening tab to settle before showing suggestions", async () => {
+    const props = {
+      ...BAR,
+      address: "about:blank",
+      blankTab: { stillBlank: () => true, tab: "browser:new" },
+    };
+    const { rerender } = render(<AddressBar {...props} opening />);
+    await userEvent.type(address(), "music");
+    expect(screen.queryByRole("option")).toBeNull();
+    rerender(<AddressBar {...props} />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("option", { name: /music.*Search/i }),
+      ).toBeVisible();
+    });
+  });
+  it("launches installed apps from autocomplete without navigating the page", async () => {
+    const calls: string[] = [];
+    render(
+      <AddressApps
+        value={(query) =>
+          Promise.resolve(
+            query === "disc"
+              ? [
+                  {
+                    icon: "data:image/png;base64,cG5n",
+                    launch: () => {
+                      calls.push("Discord");
+                    },
+                    name: "Discord",
+                  },
+                ]
+              : [],
+          )
+        }
+      >
+        <AddressBar
+          {...BAR}
+          onNavigate={(url) => {
+            calls.push(url);
+          }}
+        />
+      </AddressApps>,
+    );
+    const field = screen.getByRole("combobox", { name: "Address" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "disc");
+    const app = await screen.findByRole("option", { name: /Discord/ });
+    expect(app.querySelector("img")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,cG5n",
+    );
+    await userEvent.click(app);
+
+    expect(calls).toEqual(["Discord"]);
+  });
+
+  it("disables the address while its app is opening", () => {
+    const { rerender } = render(<AddressBar {...BAR} launching />);
+    expect(screen.getByRole("combobox", { name: "Address" })).toBeDisabled();
+    expect(screen.getByRole("status", { name: "Opening app…" })).toBeVisible();
+    rerender(<AddressBar {...BAR} />);
+    expect(screen.getByRole("combobox", { name: "Address" })).toBeEnabled();
+    expect(screen.queryByRole("status", { name: "Opening app…" })).toBeNull();
+  });
+
   it("shuts its lock when a page turns out to be secure", () => {
     const { rerender } = render(
       <AddressBar {...BAR} security={ConnectionSafety.Unstated} />,

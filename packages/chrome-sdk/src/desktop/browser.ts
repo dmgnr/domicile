@@ -1,6 +1,7 @@
 // The desk's browser windows, which the browser holds and a shell draws with
 // `<webview window="id">`, and fetches with the browser's cookies.
 
+import { z } from "zod";
 import type {
   DomicileBrowserProfile,
   DomicileBrowserWindow,
@@ -15,6 +16,21 @@ import type { On } from "./subscribe";
 import { hostEvent, on } from "./subscribe";
 
 export type BrowserWindow = Defined<DomicileBrowserWindow>;
+
+const suggestionSchema = z.object({
+  defaultMatch: z.boolean().optional(),
+  description: z.string(),
+  inlineCompletion: z.string().optional(),
+  label: z.string(),
+  search: z.boolean(),
+  url: z.url({ protocol: /^https?$/ }),
+});
+const suggestionsSchema = z.array(suggestionSchema);
+
+export type BrowserSuggestion = z.infer<typeof suggestionSchema>;
+export type BrowserSuggestionUpdate = (
+  matches: readonly BrowserSuggestion[],
+) => void;
 
 /**
  * One of the desk's browser profiles: a set of sign-ins, site data and
@@ -215,6 +231,14 @@ export type Browser = {
    * or a network failure.
    */
   fetch: (url: string, init?: FetchInit) => Promise<FetchResponse>;
+  /** Ranked matches from the tab's profile. Updates arrive before the final list. */
+  suggestions?:
+    | ((
+        id: string,
+        query: string,
+        update?: BrowserSuggestionUpdate,
+      ) => Promise<readonly BrowserSuggestion[]>)
+    | undefined;
   on: On<BrowserListeners>;
 };
 
@@ -240,7 +264,14 @@ export type BrowserHost = Pick<
   | "reopenBrowserWindow"
   | "setBrowserProfileExtensionEnabled"
   | "setBrowserWindowState"
->;
+> & {
+  /** Optional extension on engines that provide native address suggestions. */
+  browserSuggestions?: (
+    id: string,
+    query: string,
+    update?: ((json: string) => void) | null,
+  ) => Promise<string>;
+};
 
 /** What the shell made a window, as `setWindowState` reports it. */
 export type WindowStateReport = {
@@ -250,6 +281,7 @@ export type WindowStateReport = {
 };
 
 export const browser = (host: BrowserHost): Browser => {
+  const suggest = host.browserSuggestions?.bind(host);
   const windowsOf = memoizeLast(
     (list: readonly DomicileBrowserWindow[] | null) =>
       list?.filter(({ parent }) => parent === null).map(defined),
@@ -323,6 +355,20 @@ export const browser = (host: BrowserHost): Browser => {
       const site = await host.browserSiteFor(url);
       return site === "" ? undefined : site;
     },
+    suggestions:
+      suggest === undefined
+        ? undefined
+        : async (id, query, update) => {
+            const partial =
+              update === undefined
+                ? undefined
+                : (matches: string) => {
+                    update(suggestionsSchema.parse(JSON.parse(matches)));
+                  };
+            return suggestionsSchema.parse(
+              JSON.parse(await suggest(id, query, partial)),
+            );
+          },
     get views() {
       return viewsOf(host.browserWindows);
     },

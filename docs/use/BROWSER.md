@@ -30,6 +30,21 @@ Each browser window has one, with:
 - **Zoom**: out, in, and the level, which resets to 100% when clicked.
 - **Downloads**, while there are any: how far each has come.
 
+Type `@tabs` in the address bar to find open tabs by title or address.
+Pick a result to switch to that tab. Results stay within the current profile.
+
+Type `@history` to find pages the address bar has seen in the current profile
+and storage partition. This list starts empty and does not import older browser
+history. Private windows neither save nor show these visits.
+
+Type `@bookmarks` to search the shell's configured bookmarks. A bookmark
+assigned to a browser profile appears only in that profile.
+
+On the stock engine, matching history can complete a URL as you type. Press
+Right Arrow to keep editing the completed address, or Enter to open it.
+The shell asks Google for search suggestions as you type in regular windows.
+It does not send address-like inputs, search tags, or private-window queries.
+
 Right-click a page for its menu: open a link in a new window, copy or save an
 image, search for the selection.
 

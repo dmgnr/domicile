@@ -5,33 +5,47 @@ import { AnimatedReloadIcon } from "@domicile-desktop/component-library/Animated
 import type { Suggestion } from "@domicile-desktop/component-library/Autocomplete";
 import { Autocomplete } from "@domicile-desktop/component-library/Autocomplete";
 import { Button } from "@domicile-desktop/component-library/Button";
-import type { AddressSuggestion } from "@domicile-desktop/manganese-address/address-suggestions";
+import { Loading } from "@domicile-desktop/component-library/Loading";
 import {
+  AddressSuggestion,
   AddressSuggestionKind,
   addressSuggestions,
 } from "@domicile-desktop/manganese-address/address-suggestions";
 import type { ConnectionSafety } from "@domicile-desktop/manganese-address/connection-safety";
-import { typedAddress } from "@domicile-desktop/manganese-address/typed-address";
+import { googleUrl } from "@domicile-desktop/manganese-address/search";
+import {
+  TypedAddressKind,
+  typedAddress,
+} from "@domicile-desktop/manganese-address/typed-address";
 import type { SitePermission } from "@domicile-desktop/manganese-page-requests/site-permissions";
 import type { PermissionRequest } from "@domicile-desktop/manganese-page-requests/usePermissionRequest";
 import type {
   WebViewPermission,
   WebViewPermissionSetting,
 } from "@domicile-desktop/sdk/webview-element";
+import { findBookmarks } from "@domicile-desktop/system-apps/bookmark";
+import { AppWindowIcon } from "@phosphor-icons/react/dist/ssr/AppWindow";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ClockCounterClockwise";
 import { DetectiveIcon } from "@phosphor-icons/react/dist/ssr/Detective";
 import { GlobeSimpleIcon } from "@phosphor-icons/react/dist/ssr/GlobeSimple";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/ssr/MagnifyingGlass";
-import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import type { CSSProperties, FormEvent, Ref } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { css } from "../../styled-system/css";
 import { hstack } from "../../styled-system/patterns";
+import type { BlankAddressTab } from "./address-apps";
+import { useAddressApps } from "./address-apps";
+import { AddressBookmarks } from "./address-bookmarks";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import { HistoryButton } from "./HistoryButton";
 import type { MediaDeviceChoice } from "./media-devices";
 import { ProfileMenu } from "./ProfileMenu";
 import type { PageHistoryChoice } from "./page-history";
 import { SitePermissions } from "./SitePermissions";
+import type { AddressTab } from "./useAddressTabs";
+import type { Suggest } from "./useBrowserSuggestions";
+import { useBrowserSuggestions } from "./useBrowserSuggestions";
+import { isWebSuggestionQuery } from "./web-search-suggestions";
 import {
   isFullyZoomedIn,
   isFullyZoomedOut,
@@ -51,6 +65,17 @@ type Props = {
    * lock could describe a different page, which enables address-bar spoofing.
    */
   address: string;
+  suggest?: Suggest | undefined;
+  suggestSearch?: ((query: string) => Promise<readonly string[]>) | undefined;
+  tabs?: readonly AddressTab[] | undefined;
+  addressRef?: Ref<HTMLInputElement> | undefined;
+  blankTab?: BlankAddressTab | undefined;
+  bookmarkProfile?: string | undefined;
+  launching?: boolean | undefined;
+  opening?: boolean | undefined;
+  suggestHistory?:
+    | ((query: string) => Promise<readonly { title: string; url: string }[]>)
+    | undefined;
   canGoBack: boolean;
   canGoForward: boolean;
   /**
@@ -105,6 +130,8 @@ type Props = {
   sitePermissions: readonly SitePermission[];
   /** Visited addresses, oldest first. */
   visited: readonly string[];
+  /** Recent visits in this tab's profile and partition, newest first. */
+  visits?: readonly { title: string; url: string }[] | undefined;
   /** The page zoom factor; 1 is 100%. */
   zoom: number;
 };
@@ -118,6 +145,10 @@ type Props = {
  */
 export const AddressBar = ({
   address,
+  addressRef,
+  blankTab,
+  bookmarkProfile,
+  launching = false,
   canGoBack,
   canGoForward,
   history,
@@ -142,27 +173,255 @@ export const AddressBar = ({
   profile,
   security,
   sitePermissions,
+  suggest,
+  suggestHistory,
+  suggestSearch,
+  tabs,
+  opening = false,
   visited,
+  visits,
   zoom,
 }: Props) => {
   // Typing is discarded when the address changes. Reset during render, not in
   // an effect, to avoid a frame showing stale text over the new page.
-  const [edit, setEdit] = useState({ address, typed: address });
+  const displayed = address === "about:blank" ? "" : address;
+  const [edit, setEdit] = useState({
+    address,
+    complete: false,
+    typed: displayed,
+  });
   if (edit.address !== address) {
-    setEdit({ address, typed: address });
+    setEdit({ address, complete: false, typed: displayed });
   }
-  const typed = edit.address === address ? edit.typed : address;
+  const typed = edit.address === address ? edit.typed : displayed;
+  const [completionOpen, setCompletionOpen] = useState(false);
+  const focusedInput = useRef<HTMLInputElement | undefined>(undefined);
+  const query = typed.trim();
+  const bookmarks = useContext(AddressBookmarks);
+  const bookmarkQuery = /^@bookmarks(?:\s+|$)/i.exec(query);
+  const tabQuery = /^@tabs(?:\s+|$)/i.exec(query);
+  const historyQuery = /^@history(?:\s+|$)/i.exec(query);
+  const historyText =
+    historyQuery === null ? query : query.slice(historyQuery[0].length);
+  const tabsOnly = tabQuery !== null;
+  const completingKeyword =
+    query.startsWith("@") &&
+    ["@tabs", "@history", "@bookmarks"].some((keyword) =>
+      keyword.startsWith(query.toLowerCase()),
+    );
+  const ordinary =
+    !tabsOnly &&
+    historyQuery === null &&
+    bookmarkQuery === null &&
+    !completingKeyword;
+  const apps = useAddressApps(
+    ordinary &&
+      (blankTab !== undefined || (typed !== displayed && query !== ""))
+      ? query
+      : undefined,
+    isPrivate,
+  );
+  const chromium = useBrowserSuggestions(
+    suggest,
+    ordinary && (typed !== displayed || blankTab !== undefined) ? query : "",
+  );
+  const typedSite = typedAddress(query);
+  const explicitSite = typedSite?.kind === TypedAddressKind.Site;
+  const searchProvider = useMemo<Suggest | undefined>(
+    () =>
+      suggestSearch === undefined
+        ? undefined
+        : async (query) =>
+            (await suggestSearch(query))
+              .filter((label) => label.toLowerCase() !== query.toLowerCase())
+              .map((label) => ({
+                description: "Search",
+                label,
+                search: true,
+                url: googleUrl(label),
+              })),
+    [suggestSearch],
+  );
+  const searches = useBrowserSuggestions(
+    searchProvider,
+    ordinary &&
+      !isPrivate &&
+      !explicitSite &&
+      typed !== displayed &&
+      isWebSuggestionQuery(query)
+      ? query
+      : "",
+  );
+  const historyProvider = useMemo<Suggest | undefined>(
+    () =>
+      suggestHistory === undefined
+        ? undefined
+        : async (query) =>
+            (await suggestHistory(query)).map(({ title, url }) => ({
+              description: title,
+              label: title || url,
+              search: false,
+              url,
+            })),
+    [suggestHistory],
+  );
+  const older = useBrowserSuggestions(
+    historyProvider,
+    !isPrivate && (historyQuery !== null || (ordinary && typed !== displayed))
+      ? historyText
+      : "",
+  );
+  const historyMatches = [
+    ...(visits ?? []),
+    ...(older ?? [])
+      .filter(({ url }) => !(visits ?? []).some((visit) => visit.url === url))
+      .map(({ description, url }) => ({ title: description, url })),
+  ];
+  const localRows = suggestionsFor(typed, visited, onNavigate);
+  // Older engines do not mark the default. Keep their provider ordering.
+  const defaultMatch = chromium?.find(({ defaultMatch }) => defaultMatch);
+  const ranked =
+    chromium === undefined || defaultMatch === undefined
+      ? chromium
+      : [defaultMatch, ...chromium.filter((match) => match !== defaultMatch)];
+  const chromiumRows = ranked
+    ?.filter(
+      ({ description, url }) =>
+        !explicitSite || url !== typedSite.url || description !== "",
+    )
+    .map(({ description, label, search, url }) => {
+      // Chromium puts the address in contents and the page title in description.
+      const titledSite = !search && description !== "";
+      const siteDetail = titledSite ? label : undefined;
+      return {
+        description: search ? description || "Search" : siteDetail,
+        label: titledSite ? description : label,
+        text: search ? label : url,
+        value: () => {
+          onNavigate(url);
+        },
+      };
+    });
+  // If Chromium's default is not a usable navigation, Enter keeps the
+  // meaning of the typed text. The other matches remain selectable.
+  const noDefault =
+    defaultMatch === undefined &&
+    chromium?.some(({ defaultMatch }) => defaultMatch === false) === true;
+  const directRows = explicitSite || noDefault ? localRows.slice(0, 1) : [];
+  const webRows =
+    chromiumRows === undefined || chromiumRows.length === 0
+      ? [
+          ...localRows.slice(0, 1),
+          ...visitSuggestions(historyMatches, query, onNavigate).filter(
+            ({ text }) => !localRows.some((row) => row.text === text),
+          ),
+          ...localRows.slice(1),
+        ]
+      : [...directRows, ...chromiumRows];
+  const appRows = apps.map(({ icon, launch, name }) => ({
+    description: "App",
+    icon:
+      icon === undefined ? (
+        <AppWindowIcon size={14} />
+      ) : (
+        <img alt="" className={appIconStyles} src={icon} />
+      ),
+    label: name,
+    text: name,
+    value: () => {
+      launch(blankTab);
+    },
+  }));
+  const appsFirst =
+    blankTab !== undefined &&
+    !explicitSite &&
+    (query === "" ||
+      appRows.some(({ label }) => label.toLowerCase() === query.toLowerCase()));
+  const localDefault =
+    suggest === undefined && ordinary && !explicitSite
+      ? historyCompletion(historyMatches, query)
+      : undefined;
+  const tabRows = tabsOnly
+    ? tabSuggestions(
+        tabs ?? [],
+        query.slice(tabQuery[0].length),
+        displayed,
+        () => {
+          setEdit({ address, complete: false, typed: displayed });
+          setCompletionOpen(false);
+        },
+      )
+    : [];
+  const historyOrTabRows =
+    historyQuery === null
+      ? tabRows
+      : visitSuggestions(historyMatches, historyText, onNavigate);
+  const keywordRows =
+    bookmarkQuery === null
+      ? historyOrTabRows
+      : findBookmarks(
+          bookmarks.filter(
+            ({ profile }) =>
+              profile === undefined || profile === bookmarkProfile,
+          ),
+          query.slice(bookmarkQuery[0].length),
+          8,
+        ).map(({ name, url }) => ({
+          description: url,
+          label: name,
+          text: url,
+          value: () => {
+            onNavigate(url);
+          },
+        }));
+
+  // Keep the provider's selected suffix out of the query. Only the user's
+  // edit (including accepting or deleting the suffix) changes what we ask.
+  const suffix =
+    completionOpen &&
+    !launching &&
+    edit.complete &&
+    typed === query &&
+    !explicitSite &&
+    !(appsFirst && appRows.length > 0)
+      ? (defaultMatch?.inlineCompletion ?? localDefault?.suffix ?? "")
+      : "";
+  const webWithDefault =
+    suffix !== "" && localDefault !== undefined
+      ? [
+          visitRow(localDefault.visit, onNavigate),
+          ...webRows.filter(({ text }) => text !== localDefault.visit.url),
+        ]
+      : webRows;
+  const searchRows = (searches ?? [])
+    .filter(({ label }) => !webWithDefault.some(({ text }) => text === label))
+    .slice(0, 5)
+    .map(({ label, url }) =>
+      lineFor(AddressSuggestion.Search(label, url), () => {
+        onNavigate(url);
+      }),
+    );
+  const completed = typed + suffix;
+  useLayoutEffect(() => {
+    if (suffix !== "") {
+      focusedInput.current?.setSelectionRange(typed.length, completed.length);
+    }
+  }, [completed, suffix, typed.length]);
 
   const type = (next: string) => {
-    setEdit({ address, typed: next });
+    setEdit({ address, complete: next.length > typed.length, typed: next });
   };
 
   // Enter on an empty line does nothing, as in other browsers.
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const action = typedAddress(typed);
+    const action = launching || !ordinary ? undefined : typedAddress(typed);
     if (action !== undefined) {
-      onNavigate(action.url);
+      onNavigate(
+        suffix !== "" && localDefault !== undefined
+          ? localDefault.visit.url
+          : action.url,
+      );
     }
   };
 
@@ -217,16 +476,45 @@ export const AddressBar = ({
       <Autocomplete
         aria-label="Address"
         autoComplete="off"
-        // Highlights the first suggestion, which is what the typed text would
-        // do (see `addressSuggestions`), so Enter takes it and the field
-        // completes inline.
-        //
-        // Off for an empty line, where the list is only history: Enter then
-        // reaches the form, which ignores it.
-        autoHighlight={typed.trim() !== ""}
+        // An empty box shows suggestions without picking one for Enter.
+        autoHighlight={query !== ""}
+        disabled={launching}
         filled
-        onSuggestionTaken={onNavigate}
+        inlineCompletion={
+          ordinary &&
+          suggest === undefined &&
+          blankTab === undefined &&
+          suffix === ""
+        }
+        onBlur={() => {
+          focusedInput.current = undefined;
+          setEdit({ address, complete: false, typed });
+        }}
+        onFocus={(event) => {
+          focusedInput.current = event.currentTarget;
+          if (blankTab !== undefined) {
+            setCompletionOpen(true);
+          }
+        }}
+        onKeyDown={(event) => {
+          const input = event.currentTarget;
+          if (
+            event.key === "ArrowRight" &&
+            suffix !== "" &&
+            input.selectionStart === typed.length &&
+            input.selectionEnd === completed.length
+          ) {
+            event.preventDefault();
+            input.setSelectionRange(completed.length, completed.length);
+            setEdit({ address, complete: false, typed: completed });
+          }
+        }}
+        onOpenChange={setCompletionOpen}
+        onSuggestionTaken={(take) => {
+          take();
+        }}
         onValueChange={type}
+        open={!launching && !opening && completionOpen}
         prefixButtons={
           <>
             <ConnectionIndicator security={security} url={address} />
@@ -239,10 +527,21 @@ export const AddressBar = ({
             />
           </>
         }
+        ref={addressRef}
         size="sm"
         spellCheck={false}
-        suggestions={suggestionsFor(typed, visited)}
-        value={typed}
+        suffixButtons={
+          launching ? <Loading layout="glyph">Opening app…</Loading> : undefined
+        }
+        suggestions={
+          ordinary
+            ? orderedRows(appsFirst, appRows, [
+                ...webWithDefault,
+                ...searchRows,
+              ])
+            : keywordRows
+        }
+        value={completed}
       />
       {/* At the inline end, as in Chrome, and only while the page is
           zoomed or the zoom popup shows. Styled as a capsule beside
@@ -310,11 +609,100 @@ const filledTo = (
 });
 
 /** The suggestion list for the typed text. */
+const orderedRows = (
+  appsFirst: boolean,
+  apps: readonly Suggestion<() => void>[],
+  web: readonly Suggestion<() => void>[],
+) =>
+  appsFirst
+    ? [...apps, ...web]
+    : [...web.slice(0, 2), ...apps, ...web.slice(2)];
+
+const tabSuggestions = (
+  tabs: readonly AddressTab[],
+  query: string,
+  address: string,
+  reset: () => void,
+): readonly Suggestion<() => void>[] => {
+  const words = query.toLowerCase().split(/\s+/);
+  return tabs
+    .filter(({ title, url }) => {
+      const text = `${title} ${url}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .slice(0, 8)
+    .map(({ title, url, switchTo }) => ({
+      description: title === "" ? "Switch to tab" : url,
+      label: title || url || "New tab",
+      // Base UI fills this on selection; switching leaves this page's address.
+      text: address,
+      value: () => {
+        reset();
+        switchTo();
+      },
+    }));
+};
+
+/** History matches use the page title and address, in recency order. */
+const visitSuggestions = (
+  visits: readonly { title: string; url: string }[],
+  query: string,
+  navigate: (url: string) => void,
+): readonly Suggestion<() => void>[] => {
+  const words = query.toLowerCase().split(/\s+/);
+  return visits
+    .filter(({ title, url }) => {
+      const text = `${title} ${url}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .slice(0, 8)
+    .map((visit) => visitRow(visit, navigate));
+};
+
+const visitRow = (
+  { title, url }: { title: string; url: string },
+  navigate: (url: string) => void,
+): Suggestion<() => void> => ({
+  description: title === "" ? "History" : url,
+  icon: <ClockCounterClockwiseIcon size={14} />,
+  label: title || url,
+  text: url,
+  value: () => {
+    navigate(url);
+  },
+});
+
+/** Complete URL prefixes, not matches found only in a title or mid-address. */
+const historyCompletion = (
+  visits: readonly { title: string; url: string }[],
+  query: string,
+) => {
+  if (query === "" || /\s/.test(query)) {
+    return undefined;
+  }
+  const prefix = query.toLowerCase();
+  for (const visit of visits) {
+    const address = visit.url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+    if (
+      address.length > query.length &&
+      address.toLowerCase().startsWith(prefix)
+    ) {
+      return { suffix: address.slice(query.length), visit };
+    }
+  }
+  return undefined;
+};
+
 const suggestionsFor = (
   typed: string,
   visited: readonly string[],
-): readonly Suggestion<string>[] =>
-  addressSuggestions(typed, visited).map(lineFor);
+  navigate: (url: string) => void,
+): readonly Suggestion<() => void>[] =>
+  addressSuggestions(typed, visited).map((suggestion) =>
+    lineFor(suggestion, () => {
+      navigate(suggestion.url);
+    }),
+  );
 
 /**
  * One suggestion as a list line.
@@ -322,7 +710,10 @@ const suggestionsFor = (
  * `text` fills the field when the line is highlighted. For a search it is the
  * query, not the search URL, so the user can keep editing their words.
  */
-const lineFor = (suggestion: AddressSuggestion): Suggestion<string> => {
+const lineFor = (
+  suggestion: AddressSuggestion,
+  take: () => void,
+): Suggestion<() => void> => {
   switch (suggestion.kind) {
     case AddressSuggestionKind.Search: {
       return {
@@ -330,7 +721,7 @@ const lineFor = (suggestion: AddressSuggestion): Suggestion<string> => {
         icon: <MagnifyingGlassIcon size={14} />,
         label: suggestion.query,
         text: suggestion.query,
-        value: suggestion.url,
+        value: take,
       };
     }
     case AddressSuggestionKind.Site: {
@@ -339,7 +730,7 @@ const lineFor = (suggestion: AddressSuggestion): Suggestion<string> => {
         icon: <GlobeSimpleIcon size={14} />,
         label: suggestion.url,
         text: suggestion.url,
-        value: suggestion.url,
+        value: take,
       };
     }
     case AddressSuggestionKind.Visited: {
@@ -348,7 +739,7 @@ const lineFor = (suggestion: AddressSuggestion): Suggestion<string> => {
         icon: <ClockCounterClockwiseIcon size={14} />,
         label: suggestion.url,
         text: suggestion.url,
-        value: suggestion.url,
+        value: take,
       };
     }
   }
@@ -357,6 +748,12 @@ const lineFor = (suggestion: AddressSuggestion): Suggestion<string> => {
 // The open tab's surface, so the bar reads as chrome, not page, and joins the
 // tab above. A private window's bar is tinted its own color, so it is
 // never mistaken for an ordinary one.
+const appIconStyles = css({
+  blockSize: 4,
+  inlineSize: 4,
+  objectFit: "contain",
+});
+
 const barStyles = hstack({
   // The address in 13px, the desktop's text size, rather than the field's.
   "& input[aria-label=Address]": { fontSize: "ui" },

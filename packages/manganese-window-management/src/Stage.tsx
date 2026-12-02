@@ -61,7 +61,7 @@ import { useWindowMotion } from "./useWindowMotion";
 import { WindowFrame } from "./WindowFrame";
 import { WindowTitleBar } from "./WindowTitleBar";
 import type { ShellWindow } from "./window";
-import { browserIdOf, WindowKind } from "./window";
+import { browserIdOf, browserWindowId, WindowKind } from "./window";
 import type { WindowMotion } from "./window-motion";
 import { barMotion } from "./window-motion";
 import {
@@ -1007,6 +1007,12 @@ const WindowContents = memo(
     const asked = useCallback(() => {
       onFocusRequest(id);
     }, [id, onFocusRequest]);
+    const switchTab = useCallback(
+      (tab: string) => {
+        onFocusRequest(browserWindowId(tab));
+      },
+      [onFocusRequest],
+    );
     const ended = useCallback(() => {
       onPlayedOut(id, motion, screen, "contents");
     }, [id, motion, onPlayedOut, screen]);
@@ -1077,6 +1083,7 @@ const WindowContents = memo(
             onMotionEnded={ended}
             onPageFullscreen={pageFilled}
             onReach={reached}
+            onSwitchTab={switchTab}
             popupWindow={window.popupWindow}
             rect={contents?.rect}
             resizing={unheld}

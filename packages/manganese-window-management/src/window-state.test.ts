@@ -87,6 +87,40 @@ const sideBySide = (...names: readonly string[]) =>
   }));
 
 describe("the windows a host announces", () => {
+  it("puts a launched app in the blank tab's slot, keeping its neighbors", () => {
+    const state = reduce(
+      desktop("before"),
+      WindowAction.BrowserWindowsListed([listed("blank", "about:blank")], []),
+      WindowAction.AppAppeared("after", "After"),
+      WindowAction.AppAppeared("chosen", "Chosen"),
+      WindowAction.BlankTabReplaced(BROWSER("blank"), APP("chosen")),
+    );
+
+    expect(windowsOn(workspaceHere(state))).toEqual([
+      APP("before"),
+      APP("chosen"),
+      APP("after"),
+    ]);
+    expect(activeIdOf(state)).toBe(APP("chosen"));
+  });
+
+  it("does not replace a tab that has navigated", () => {
+    const state = reduce(
+      desktop("chosen"),
+      WindowAction.BrowserWindowsListed(
+        [listed("site", "https://example.com")],
+        [],
+      ),
+    );
+
+    expect(
+      reduceWindows(
+        state,
+        WindowAction.BlankTabReplaced(BROWSER("site"), APP("chosen")),
+      ),
+    ).toBe(state);
+  });
+
   it("opens a window for each client, tiled on the workspace on screen", () => {
     const state = desktop("kitty", "editor");
 
@@ -2447,7 +2481,7 @@ describe("the launcher", () => {
     );
   });
 
-  it("opens from a tab strip's new-tab button, on the strip's open tab", () => {
+  it("focuses the new-tab button's strip without opening the launcher", () => {
     // A new window opens beside the focused one, so it joins the strip.
     const state = reduce(
       desktop("kitty", "editor"),
@@ -2459,7 +2493,7 @@ describe("the launcher", () => {
       WindowAction.NewTabPressed(APP("mail")),
     );
 
-    expect(state.launcherOpen).toBe(true);
+    expect(state.launcherOpen).toBe(false);
     expect(activeIdOf(state)).toBe(APP("editor"));
   });
 

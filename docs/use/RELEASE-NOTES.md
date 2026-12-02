@@ -32,6 +32,13 @@ Keep work and personal apart: each profile has its own sign-ins and extensions, 
 
 ### Also new
 
+- Open a blank tab with the address bar focused from Super+R, the taskbar launcher, or the new-tab button. Pick an app to replace the tab or switch to its open window. Apps you pick rise in later searches.
+- Type `@tabs` in the address bar to find and switch to a tab in the current profile.
+- Type `@history` to find recent pages in the current profile with the stock engine.
+- Type `@bookmarks` to search configured bookmarks from the address bar.
+- Get inline history completions and web search suggestions with the stock engine.
+- Keep matching address suggestions visible as you type while new results load.
+- Open desktop screenshots in the full-screen area selector. Press Escape to choose a monitor or window instead.
 - Email links, in apps and on web pages, ask which Gmail inbox or alias to write from, then open a new message in that inbox. Each Gmail account signs in once more, for its aliases. [Notifications](NOTIFICATIONS.md#inboxes)
 - Remove a copy from the clipboard history with its Remove button or the Delete key. Removing what is on your clipboard empties it. [Clipboard](CLIPBOARD.md)
 - Spell checking in every text field: right-click a misspelled word for suggestions, or add it to your dictionary. [Spelling](BROWSER.md#spelling)

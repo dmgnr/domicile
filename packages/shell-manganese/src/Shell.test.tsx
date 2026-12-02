@@ -1141,17 +1141,18 @@ describe("Shell", () => {
       expect(screen.queryByRole("meter")).toBeNull();
     });
 
-    it("opens the launcher from the button left of the tray", async () => {
-      // `mod+Space` also opens it; the button is for pointer users.
+    it("opens the omnibox from the button left of the tray", async () => {
       await renderShell();
 
       fireEvent.click(screen.getByRole("button", { name: "Launcher" }));
 
-      expect(
-        screen.getByRole("combobox", {
-          name: "Open an app, a file, a URL, or search",
-        }),
-      ).toBeVisible();
+      expect(domicile.calls).toContainEqual([
+        "openBrowserWindow",
+        "about:blank",
+        "",
+        "",
+      ]);
+      expect(screen.getByRole("combobox", { name: "Address" })).toHaveFocus();
     });
 
     it("has no button for the terminal: that is a key", async () => {
@@ -2300,19 +2301,20 @@ describe("Shell", () => {
       expect(shadows(container)).toHaveLength(0);
     });
 
-    it("opens the launcher from the new-tab button at a strip's end", async () => {
-      // The pointer equivalent of `mod+space` from inside the strip.
+    it("opens the omnibox from the new-tab button at a strip's end", async () => {
       const user = userEvent.setup();
       await renderShell();
       clientAppears("term");
 
       await user.click(screen.getByRole("button", { name: "New tab" }));
 
-      expect(
-        screen.getByRole("combobox", {
-          name: "Open an app, a file, a URL, or search",
-        }),
-      ).toBeVisible();
+      expect(domicile.calls).toContainEqual([
+        "openBrowserWindow",
+        "about:blank",
+        "",
+        "",
+      ]);
+      expect(screen.getByRole("combobox", { name: "Address" })).toHaveFocus();
     });
 
     it("takes the window away when the client goes", async () => {
@@ -2567,6 +2569,69 @@ describe("Shell", () => {
       // is in.
       expect(windowsOnScreen(container)).toEqual(["Browser", "Browser"]);
       expect(addressesShowing()).toContain("https://example.com/opened");
+    });
+
+    it("switches to an open tab without listing tabs from another profile", async () => {
+      const { container } = await renderShell();
+      domicile.engineOpens("https://music.example.com/", { profile: "work" });
+      motionsPlayOut(container);
+      domicile.engineOpens("https://music.private.example.com/", {
+        isPrivate: true,
+        profile: "work",
+      });
+      motionsPlayOut(container);
+      domicile.engineOpens("https://music.personal.example.com/", {
+        profile: "personal",
+      });
+      motionsPlayOut(container);
+      domicile.engineOpens("about:blank", { profile: "work" });
+      motionsPlayOut(container);
+
+      await userEvent
+        .setup()
+        .type(screen.getByRole("combobox", { name: "Address" }), "@tabs music");
+      const options = screen.getAllByRole("option");
+      expect(options).toHaveLength(1);
+      await userEvent.click(
+        screen.getByRole("option", { name: /music\.example\.com/ }),
+      );
+      motionsPlayOut(container);
+
+      expect(addressesShowing()).toEqual(["https://music.example.com/"]);
+    });
+
+    it("suggests previous pages in the current profile without an engine provider", async () => {
+      const { container } = await renderShell();
+      domicile.engineOpens("https://music-history.example.com/", {
+        profile: "history-work",
+      });
+      domicile.engineCloses("1");
+      domicile.engineOpens("https://music-private.example.com/", {
+        isPrivate: true,
+        profile: "history-work",
+      });
+      domicile.engineOpens("https://music-other-partition.example.com/", {
+        partition: "persist:other",
+        profile: "history-work",
+      });
+      domicile.engineOpens("https://music-personal.example.com/", {
+        profile: "personal",
+      });
+      domicile.engineOpens("about:blank", { profile: "history-work" });
+      motionsPlayOut(container);
+
+      await userEvent
+        .setup()
+        .type(
+          screen.getByRole("combobox", { name: "Address" }),
+          "@history music",
+        );
+      expect(
+        screen.getAllByRole("option").map((row) => row.textContent),
+      ).toEqual([expect.stringContaining("music-history.example.com")]);
+      expect(
+        globalThis.localStorage.getItem("omnibox-history:v1"),
+      ).not.toContain("music-private.example.com");
     });
 
     // The launcher asks the engine to open the window. The engine owns the

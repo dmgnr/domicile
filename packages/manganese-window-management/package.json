@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "@cprussin/option-result": "catalog:",
+    "@domicile-desktop/app-history": "workspace:*",
     "@domicile-desktop/component-library": "workspace:*",
     "@domicile-desktop/manganese-address": "workspace:*",
     "@domicile-desktop/manganese-bar": "workspace:*",
@@ -30,6 +31,10 @@
     "bun": ">=1.4.2"
   },
   "exports": {
+    "./browser/address-app-ranking": "./src/browser/address-app-ranking.ts",
+    "./browser/address-apps": "./src/browser/address-apps.ts",
+    "./browser/address-bookmarks": "./src/browser/address-bookmarks.ts",
+    "./browser/useAddressHistory": "./src/browser/useAddressHistory.ts",
     "./client-icons": "./src/client-icons.ts",
     "./direction": "./src/direction.ts",
     "./floating/floating-rules": "./src/floating/floating-rules.ts",
