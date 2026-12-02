@@ -72,7 +72,10 @@ import {
   AddressApps,
   LaunchingAddressTab,
 } from "@domicile-desktop/manganese-window-management/browser/address-apps";
-import { AddressBookmarks } from "@domicile-desktop/manganese-window-management/browser/address-bookmarks";
+import {
+  AddressBookmarks,
+  AddressSiteSearches,
+} from "@domicile-desktop/manganese-window-management/browser/address-bookmarks";
 import {
   AddressHistory,
   useCollectAddressHistory,
@@ -886,37 +889,39 @@ export const Desktop = ({
           <AddressApps value={findAddressApps}>
             <LaunchingAddressTab value={windows.launchingTab}>
               <AddressBookmarks value={applications.bookmarks}>
-                <AddressHistory value={addressHistory}>
-                  <Stage
-                    activeId={windows.activeId}
-                    behindPanel={
-                      windows.launcherOpen ||
-                      windows.overviewOpen ||
-                      windows.clipboardOpen ||
-                      opened !== undefined ||
-                      portal.url !== undefined ||
-                      notificationsOpen ||
-                      heldPanels > 0 ||
-                      lock.locked
-                    }
-                    // While a desktop panel is open the page keeps the keyboard; see
-                    // `AppWindow`. Extension popups, a portal's sign-in page,
-                    // applications' dialogs and the lock screen count.
-                    clientIcons={clientIcons}
-                    domicile={domicile}
-                    draggingId={windows.draggingId}
-                    focusedId={windows.focusedId}
-                    handed={windows.handed}
-                    modifiers={modifiers}
-                    {...stageActions}
-                    overview={sight}
-                    popups={windows.popups}
-                    scratchpad={windows.scratchpad}
-                    screens={screens}
-                    shut={shut}
-                    windows={windows.windows}
-                  />
-                </AddressHistory>
+                <AddressSiteSearches value={applications.siteSearches ?? []}>
+                  <AddressHistory value={addressHistory}>
+                    <Stage
+                      activeId={windows.activeId}
+                      behindPanel={
+                        windows.launcherOpen ||
+                        windows.overviewOpen ||
+                        windows.clipboardOpen ||
+                        opened !== undefined ||
+                        portal.url !== undefined ||
+                        notificationsOpen ||
+                        heldPanels > 0 ||
+                        lock.locked
+                      }
+                      // While a desktop panel is open the page keeps the keyboard; see
+                      // `AppWindow`. Extension popups, a portal's sign-in page,
+                      // applications' dialogs and the lock screen count.
+                      clientIcons={clientIcons}
+                      domicile={domicile}
+                      draggingId={windows.draggingId}
+                      focusedId={windows.focusedId}
+                      handed={windows.handed}
+                      modifiers={modifiers}
+                      {...stageActions}
+                      overview={sight}
+                      popups={windows.popups}
+                      scratchpad={windows.scratchpad}
+                      screens={screens}
+                      shut={shut}
+                      windows={windows.windows}
+                    />
+                  </AddressHistory>
+                </AddressSiteSearches>
               </AddressBookmarks>
             </LaunchingAddressTab>
           </AddressApps>

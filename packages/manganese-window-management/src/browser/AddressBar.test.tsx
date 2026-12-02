@@ -55,6 +55,78 @@ const middleClick = (): MouseEvent =>
   new MouseEvent("auxclick", { bubbles: true, button: 1 });
 
 describe("AddressBar", () => {
+  it("keeps a trailing space while editing the address in an existing tab", async () => {
+    const { promise, resolve } = Promise.withResolvers<string[]>();
+    render(<AddressBar {...BAR} suggestSearch={() => promise} />);
+    const user = userEvent.setup();
+    await user.clear(address());
+    await user.type(address(), "music ");
+    resolve(["music theory"]);
+    await screen.findByRole("option", { name: /music theory/ });
+    expect(address()).toHaveValue("music ");
+    await user.keyboard("theory");
+    expect(address()).toHaveValue("music theory");
+  });
+
+  it("promotes picked history above newer matches only in the same profile", async () => {
+    const opened: string[] = [];
+    const music = "https://music.youtube.com/";
+    const props = {
+      ...BAR,
+      address: "about:blank",
+      onNavigate: (url: string) => {
+        opened.push(url);
+      },
+      visits: [
+        { title: "Songs news", url: "https://news.example.com/songs" },
+        { title: "YouTube Music songs", url: music },
+      ],
+    };
+    const user = userEvent.setup();
+    const first = render(<AddressBar {...props} historyScope="ranking-work" />);
+    await user.type(address(), "songs");
+    await user.click(screen.getByRole("option", { name: /YouTube Music/ }));
+    first.unmount();
+
+    const next = render(<AddressBar {...props} historyScope="ranking-work" />);
+    await user.type(address(), "songs");
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("YouTube Music");
+    await user.keyboard("{Enter}");
+    expect(opened).toEqual([music, music]);
+    next.unmount();
+
+    render(<AddressBar {...props} historyScope="ranking-personal" />);
+    await user.type(address(), "songs");
+    expect(screen.getAllByRole("option")[0]).not.toHaveTextContent(
+      "YouTube Music",
+    );
+  });
+
+  it("turns a keyword into a label and leaves only the query editable", async () => {
+    render(<AddressBar {...BAR} address="about:blank" />);
+    await userEvent.type(address(), "@history music");
+    expect(screen.getByText("Search History")).toBeVisible();
+    expect(address()).toHaveValue("music");
+    await userEvent.clear(address());
+    await userEvent.keyboard("{Backspace}");
+    expect(screen.queryByText("Search History")).toBeNull();
+    expect(address()).toHaveValue("");
+  });
+
+  it("searches Nix packages directly from its keyword mode", async () => {
+    const opened: string[] = [];
+    render(
+      <AddressBar
+        {...BAR}
+        address="about:blank"
+        onNavigate={(url) => {
+          opened.push(url);
+        }}
+      />,
+    );
+    await userEvent.type(address(), "@nix ripgrep{Enter}");
+    expect(opened).toEqual(["https://search.nixos.org/packages?query=ripgrep"]);
+  });
   it("adds older history to immediate local matches without sending the keyword", async () => {
     const asked: string[] = [];
     render(

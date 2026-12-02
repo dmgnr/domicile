@@ -36,6 +36,9 @@ Keep work and personal apart: each profile has its own sign-ins and extensions, 
 - Type `@tabs` in the address bar to find and switch to a tab in the current profile.
 - Type `@history` to find recent pages in the current profile with the stock engine.
 - Type `@bookmarks` to search configured bookmarks from the address bar.
+- Press Space after an address bar shortcut to enter search mode. Use `@app` for installed apps or `@nix` for Nix packages, or configure your own site shortcuts.
+- Promote picked history results for the same query in the current profile.
+- Keep spaces in address bar edits when suggestions arrive.
 - Get inline history completions and web search suggestions with the stock engine.
 - Keep matching address suggestions visible as you type while new results load.
 - Open desktop screenshots in the full-screen area selector. Press Escape to choose a monitor or window instead.

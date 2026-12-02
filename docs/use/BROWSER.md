@@ -30,18 +30,22 @@ Each browser window has one, with:
 - **Zoom**: out, in, and the level, which resets to 100% when clicked.
 - **Downloads**, while there are any: how far each has come.
 
-Type `@tabs` in the address bar to find open tabs by title or address.
-Pick a result to switch to that tab. Results stay within the current profile.
+Type a shortcut followed by Space to enter search mode. Backspace in an empty
+query exits the mode.
 
-Type `@history` to find pages the address bar has seen in the current profile
-and storage partition. This list starts empty and does not import older browser
-history. Private windows neither save nor show these visits.
-
-Type `@bookmarks` to search the shell's configured bookmarks. A bookmark
-assigned to a browser profile appears only in that profile.
+- `@tabs` searches open tabs in the current profile and storage partition.
+- `@history` searches recent pages in the current profile and storage
+  partition. The default regular profile can also search older browser
+  history. Private windows neither save nor show these visits.
+- `@bookmarks` searches configured bookmarks. Bookmarks assigned to other
+  profiles do not appear.
+- `@app` searches installed apps.
+- `@nix` searches Nix packages. Add more [site search shortcuts](../LAUNCHER.md#site-search-shortcuts).
 
 On the stock engine, matching history can complete a URL as you type. Press
 Right Arrow to keep editing the completed address, or Enter to open it.
+History results you pick move up for the same query in that profile and
+storage partition. Private windows do not learn from picks.
 The shell asks Google for search suggestions as you type in regular windows.
 It does not send address-like inputs, search tags, or private-window queries.
 

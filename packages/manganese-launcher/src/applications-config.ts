@@ -10,6 +10,20 @@ export const applicationsConfigSchema = z
     bookmarks: bookmarksSchema.default([]),
     /** Desktop file IDs to leave out, as globs; see `docs/LAUNCHER.md`. */
     omit: z.array(z.string()).readonly().default([]),
+    /** Address-bar shortcuts with a `%s` query placeholder. */
+    siteSearches: z
+      .array(
+        z.strictObject({
+          keyword: z
+            .string()
+            .regex(/^@(?!app$|history$|tabs$|bookmarks$)[a-z][a-z0-9-]*$/),
+          url: z
+            .url({ protocol: /^https?$/ })
+            .refine((url) => url.includes("%s"), "Search URL must include %s"),
+        }),
+      )
+      .readonly()
+      .optional(),
   })
   .default({ bookmarks: [], omit: [] });
 

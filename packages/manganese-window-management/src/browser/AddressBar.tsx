@@ -35,9 +35,10 @@ import { css } from "../../styled-system/css";
 import { hstack } from "../../styled-system/patterns";
 import type { BlankAddressTab } from "./address-apps";
 import { useAddressApps } from "./address-apps";
-import { AddressBookmarks } from "./address-bookmarks";
+import { AddressBookmarks, AddressSiteSearches } from "./address-bookmarks";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import { HistoryButton } from "./HistoryButton";
+import { rankedHistory, rememberHistoryPick } from "./history-ranking";
 import type { MediaDeviceChoice } from "./media-devices";
 import { ProfileMenu } from "./ProfileMenu";
 import type { PageHistoryChoice } from "./page-history";
@@ -71,6 +72,8 @@ type Props = {
   addressRef?: Ref<HTMLInputElement> | undefined;
   blankTab?: BlankAddressTab | undefined;
   bookmarkProfile?: string | undefined;
+  /** Profile and partition for local history picks. */
+  historyScope?: string | undefined;
   launching?: boolean | undefined;
   opening?: boolean | undefined;
   suggestHistory?:
@@ -136,6 +139,14 @@ type Props = {
   zoom: number;
 };
 
+const NIX_SEARCH = { url: "https://search.nixos.org/packages?query=%s" };
+const KEYWORD_LABELS = new Map([
+  ["@app", "Search Apps"],
+  ["@bookmarks", "Search Bookmarks"],
+  ["@history", "Search History"],
+  ["@tabs", "Search Tabs"],
+]);
+
 /**
  * A browser window's toolbar: history controls, the page's browser profile,
  * address field with the connection and site permissions, and zoom.
@@ -152,6 +163,7 @@ export const AddressBar = ({
   canGoBack,
   canGoForward,
   history,
+  historyScope,
   holdZoom,
   isPrivate,
   loadProgress,
@@ -198,27 +210,50 @@ export const AddressBar = ({
   const focusedInput = useRef<HTMLInputElement | undefined>(undefined);
   const query = typed.trim();
   const bookmarks = useContext(AddressBookmarks);
+  const sites = useContext(AddressSiteSearches);
+  const separator = typed.search(/\s/);
+  const keyword = (
+    separator === -1 ? typed : typed.slice(0, separator)
+  ).toLowerCase();
+  const site =
+    sites.find(({ keyword: name }) => name === keyword) ??
+    (keyword === "@nix" ? NIX_SEARCH : undefined);
+  const appsOnly = /^@app(?:\s+|$)/i.test(query);
   const bookmarkQuery = /^@bookmarks(?:\s+|$)/i.exec(query);
   const tabQuery = /^@tabs(?:\s+|$)/i.exec(query);
   const historyQuery = /^@history(?:\s+|$)/i.exec(query);
   const historyText =
     historyQuery === null ? query : query.slice(historyQuery[0].length);
   const tabsOnly = tabQuery !== null;
+  const siteLabel =
+    site === undefined ? undefined : `Search ${new URL(site.url).hostname}`;
+  const modeLabel =
+    separator === -1 ? undefined : (siteLabel ?? KEYWORD_LABELS.get(keyword));
+  const modeText = modeLabel === undefined ? typed : typed.slice(separator + 1);
   const completingKeyword =
     query.startsWith("@") &&
-    ["@tabs", "@history", "@bookmarks"].some((keyword) =>
-      keyword.startsWith(query.toLowerCase()),
-    );
+    [
+      "@tabs",
+      "@history",
+      "@bookmarks",
+      "@app",
+      "@nix",
+      ...sites.map(({ keyword }) => keyword),
+    ].some((keyword) => keyword.startsWith(query.toLowerCase()));
   const ordinary =
     !tabsOnly &&
+    !appsOnly &&
+    site === undefined &&
     historyQuery === null &&
     bookmarkQuery === null &&
     !completingKeyword;
-  const apps = useAddressApps(
+  const ordinaryAppQuery =
     ordinary &&
-      (blankTab !== undefined || (typed !== displayed && query !== ""))
+    (blankTab !== undefined || (typed !== displayed && query !== ""))
       ? query
-      : undefined,
+      : undefined;
+  const apps = useAddressApps(
+    appsOnly ? query.slice("@app".length).trim() : ordinaryAppQuery,
     isPrivate,
   );
   const chromium = useBrowserSuggestions(
@@ -271,12 +306,29 @@ export const AddressBar = ({
       ? historyText
       : "",
   );
-  const historyMatches = [
-    ...(visits ?? []),
-    ...(older ?? [])
-      .filter(({ url }) => !(visits ?? []).some((visit) => visit.url === url))
-      .map(({ description, url }) => ({ title: description, url })),
-  ];
+  const pickScope = isPrivate ? undefined : historyScope;
+  const rankedVisits = rankedHistory(
+    [
+      ...(visits ?? []),
+      ...(older ?? []).map(({ description, url }) => ({
+        title: description,
+        url,
+      })),
+    ],
+    pickScope,
+    historyText,
+  );
+  const historyMatches = rankedVisits.map(({ visit }) => visit);
+  const openHistory = (url: string) => {
+    rememberHistoryPick(pickScope, historyText, url);
+    onNavigate(url);
+  };
+  const learned =
+    ordinary && !explicitSite && suggest === undefined
+      ? rankedVisits.find(
+          ({ score, visit }) => score > 0 && matchesVisit(visit, query),
+        )?.visit
+      : undefined;
   const localRows = suggestionsFor(typed, visited, onNavigate);
   // Older engines do not mark the default. Keep their provider ordering.
   const defaultMatch = chromium?.find(({ defaultMatch }) => defaultMatch);
@@ -312,7 +364,7 @@ export const AddressBar = ({
     chromiumRows === undefined || chromiumRows.length === 0
       ? [
           ...localRows.slice(0, 1),
-          ...visitSuggestions(historyMatches, query, onNavigate).filter(
+          ...visitSuggestions(historyMatches, query, openHistory).filter(
             ({ text }) => !localRows.some((row) => row.text === text),
           ),
           ...localRows.slice(1),
@@ -355,7 +407,7 @@ export const AddressBar = ({
   const historyOrTabRows =
     historyQuery === null
       ? tabRows
-      : visitSuggestions(historyMatches, historyText, onNavigate);
+      : visitSuggestions(historyMatches, historyText, openHistory);
   const keywordRows =
     bookmarkQuery === null
       ? historyOrTabRows
@@ -383,16 +435,19 @@ export const AddressBar = ({
     edit.complete &&
     typed === query &&
     !explicitSite &&
+    (learned === undefined || localDefault?.visit.url === learned.url) &&
     !(appsFirst && appRows.length > 0)
       ? (defaultMatch?.inlineCompletion ?? localDefault?.suffix ?? "")
       : "";
+  const defaultVisit =
+    learned ?? (suffix === "" ? undefined : localDefault?.visit);
   const webWithDefault =
-    suffix !== "" && localDefault !== undefined
-      ? [
-          visitRow(localDefault.visit, onNavigate),
-          ...webRows.filter(({ text }) => text !== localDefault.visit.url),
-        ]
-      : webRows;
+    defaultVisit === undefined
+      ? webRows
+      : [
+          visitRow(defaultVisit, openHistory),
+          ...webRows.filter(({ text }) => text !== defaultVisit.url),
+        ];
   const searchRows = (searches ?? [])
     .filter(({ label }) => !webWithDefault.some(({ text }) => text === label))
     .slice(0, 5)
@@ -408,20 +463,57 @@ export const AddressBar = ({
     }
   }, [completed, suffix, typed.length]);
 
+  const siteUrl =
+    site === undefined || modeLabel === undefined || modeText.trim() === ""
+      ? undefined
+      : site.url.replaceAll("%s", encodeURIComponent(modeText.trim()));
+  const siteRows: readonly Suggestion<() => void>[] =
+    siteUrl === undefined
+      ? []
+      : [
+          {
+            description: siteLabel,
+            label: modeText.trim(),
+            text: modeText,
+            value: () => {
+              onNavigate(siteUrl);
+            },
+          },
+        ];
+  const nonSiteRows = appsOnly ? appRows : keywordRows;
+  const modeRows = site === undefined ? nonSiteRows : siteRows;
+
   const type = (next: string) => {
-    setEdit({ address, complete: next.length > typed.length, typed: next });
+    if (
+      modeLabel !== undefined &&
+      /^[a-z]+:/i.test(next) &&
+      next !== modeText &&
+      keywordRows.some(({ text }) => text === next)
+    ) {
+      setEdit({ address, complete: false, typed: next });
+    } else {
+      setEdit({
+        address,
+        complete: next.length > modeText.length,
+        typed: modeLabel === undefined ? next : `${keyword} ${next}`,
+      });
+    }
   };
 
   // Enter on an empty line does nothing, as in other browsers.
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!launching && siteUrl !== undefined) {
+      onNavigate(siteUrl);
+      return;
+    }
     const action = launching || !ordinary ? undefined : typedAddress(typed);
     if (action !== undefined) {
-      onNavigate(
-        suffix !== "" && localDefault !== undefined
-          ? localDefault.visit.url
-          : action.url,
-      );
+      if (defaultVisit === undefined) {
+        onNavigate(action.url);
+      } else {
+        openHistory(defaultVisit.url);
+      }
     }
   };
 
@@ -477,15 +569,12 @@ export const AddressBar = ({
         aria-label="Address"
         autoComplete="off"
         // An empty box shows suggestions without picking one for Enter.
-        autoHighlight={query !== ""}
+        autoHighlight={modeText.trim() !== ""}
         disabled={launching}
         filled
-        inlineCompletion={
-          ordinary &&
-          suggest === undefined &&
-          blankTab === undefined &&
-          suffix === ""
-        }
+        // Highlighting a result must not rewrite the user's edit. The
+        // selected suffix above owns inline completion for this field.
+        inlineCompletion={false}
         onBlur={() => {
           focusedInput.current = undefined;
           setEdit({ address, complete: false, typed });
@@ -499,6 +588,13 @@ export const AddressBar = ({
         onKeyDown={(event) => {
           const input = event.currentTarget;
           if (
+            event.key === "Backspace" &&
+            modeLabel !== undefined &&
+            modeText === ""
+          ) {
+            event.preventDefault();
+            setEdit({ address, complete: false, typed: "" });
+          } else if (
             event.key === "ArrowRight" &&
             suffix !== "" &&
             input.selectionStart === typed.length &&
@@ -516,16 +612,20 @@ export const AddressBar = ({
         onValueChange={type}
         open={!launching && !opening && completionOpen}
         prefixButtons={
-          <>
-            <ConnectionIndicator security={security} url={address} />
-            <SitePermissions
-              devices={mediaDevices}
-              onSet={onSetSitePermission}
-              permissions={sitePermissions}
-              request={permissionRequest}
-              url={address}
-            />
-          </>
+          modeLabel === undefined ? (
+            <>
+              <ConnectionIndicator security={security} url={address} />
+              <SitePermissions
+                devices={mediaDevices}
+                onSet={onSetSitePermission}
+                permissions={sitePermissions}
+                request={permissionRequest}
+                url={address}
+              />
+            </>
+          ) : (
+            <span className={modeStyles}>{modeLabel}</span>
+          )
         }
         ref={addressRef}
         size="sm"
@@ -539,9 +639,9 @@ export const AddressBar = ({
                 ...webWithDefault,
                 ...searchRows,
               ])
-            : keywordRows
+            : modeRows
         }
-        value={completed}
+        value={modeLabel === undefined ? completed : modeText}
       />
       {/* At the inline end, as in Chrome, and only while the page is
           zoomed or the zoom popup shows. Styled as a capsule beside
@@ -602,6 +702,13 @@ export const AddressBar = ({
  * Inline style handing `progress` to `loadingStyles` as `--load-progress`.
  * Inline because Panda only extracts build-time literals.
  */
+const modeStyles = css({
+  borderInlineEnd: "1px solid {colors.border}",
+  color: "muted",
+  paddingInline: 2,
+  whiteSpace: "nowrap",
+});
+
 const filledTo = (
   progress: number,
 ): CSSProperties & Record<`--${string}`, string> => ({
@@ -649,14 +756,21 @@ const visitSuggestions = (
   query: string,
   navigate: (url: string) => void,
 ): readonly Suggestion<() => void>[] => {
-  const words = query.toLowerCase().split(/\s+/);
   return visits
-    .filter(({ title, url }) => {
-      const text = `${title} ${url}`.toLowerCase();
-      return words.every((word) => text.includes(word));
-    })
+    .filter((visit) => matchesVisit(visit, query))
     .slice(0, 8)
     .map((visit) => visitRow(visit, navigate));
+};
+
+const matchesVisit = (
+  { title, url }: { title: string; url: string },
+  query: string,
+): boolean => {
+  const text = `${title} ${url}`.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
 };
 
 const visitRow = (

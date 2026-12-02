@@ -890,6 +890,14 @@ export const BrowserWindow = ({
             canGoForward={canGoForward}
             // Cheap, so read each render rather than memoized with the view.
             history={view === null ? undefined : pageHistoryFor(view)}
+            historyScope={
+              addressWindow?.profile === undefined
+                ? undefined
+                : JSON.stringify([
+                    addressWindow.profile,
+                    addressWindow.partition,
+                  ])
+            }
             holdZoom={zoomShown}
             isPrivate={isPrivate}
             launching={launching}

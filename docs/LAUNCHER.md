@@ -108,6 +108,21 @@ export const Shell = runManganese({
   compositor's `PATH`.
 - A failed fetch retries after a minute, so icons appear once the network is
   up.
+
+## Site search shortcuts
+
+Set `applications.siteSearches` to add address bar shortcuts. Type the keyword
+and Space, then enter your query. `%s` stands for the escaped query.
+
+```tsx
+export const Shell = runManganese({
+  applications: {
+    siteSearches: [
+      { keyword: "@wiki", url: "https://en.wikipedia.org/wiki/Special:Search?search=%s" },
+    ],
+  },
+});
+```
 - The fetch sends no cookies, so sites behind a sign-in may show a placeholder
   glyph.
 - Highlighting the row loads the signed-in page. Its icon then replaces the
