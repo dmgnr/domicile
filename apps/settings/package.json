@@ -1,0 +1,68 @@
+{
+  "dependencies": {
+    "@base-ui/react": "catalog:",
+    "@cprussin/option-result": "catalog:",
+    "@domicile-desktop/app-host-client": "workspace:*",
+    "@domicile-desktop/sdk": "workspace:*",
+    "@domicile-desktop/sdk-component-library": "workspace:*",
+    "@domicile-desktop/sdk-react": "workspace:*",
+    "@phosphor-icons/react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:"
+  },
+  "description": "The Settings app: an app module that edits the desktop config, the shell, extensions and site permissions.",
+  "devDependencies": {
+    "@cprussin/tsconfig": "catalog:",
+    "@domicile-desktop/sdk-vite": "workspace:*",
+    "@domicile-desktop/test-support": "workspace:*",
+    "@pandacss/dev": "catalog:",
+    "@pandacss/preset-panda": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "postcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  },
+  "engines": {
+    "bun": ">=1.4.2"
+  },
+  "license": "MIT",
+  "name": "@domicile-desktop/app-settings",
+  "policy": {
+    "capabilities": {
+      "process": "Starts its host, the helper the Settings app reads and writes the desktop's settings through."
+    },
+    "endpoints": {
+      "https://{}": {
+        "files": {
+          "src/pages/PermissionsPage.tsx": 1
+        },
+        "kind": "not-fetched",
+        "why": "Settings' permissions page: turns a site the user typed into its origin by parsing it as a URL. Never fetched or opened."
+      }
+    },
+    "layer": "app",
+    "programs": {
+      "domicile-app-host": {
+        "files": {
+          "src/index.tsx": 1
+        },
+        "why": "Starts the app host that serves Settings' data over stdin and stdout."
+      }
+    }
+  },
+  "private": true,
+  "scripts": {
+    "build:vite": "vite build",
+    "prepare": "panda codegen --log-level silent && panda cssgen --log-level silent",
+    "test:types": "tsc --noEmit",
+    "test:unit": "bun test"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

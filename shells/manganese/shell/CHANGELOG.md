@@ -1,0 +1,755 @@
+# @domicile-desktop/manganese
+
+## 1.3.0
+
+### Minor Changes
+
+- d3978bb: Electron apps' views show in their windows. The SDK lists them in `domicile.browser.views`, apart from `domicile.browser.windows`, so window lists, task switchers and tiling never treat a view as a window. Manganese draws each view over its window's page where its app asks, hides it while the app hides it, treats a click in it as a click in the window, and runs the app's menu keys pressed in it.
+- cd75f9a: Picture-in-picture video works: a video's picture-in-picture button, or a site's, floats the video over your windows in the corner of its screen. Drag it to move it, drag an edge to resize it, and point at it for play, pause, track, back-to-tab and close controls. Shells list the videos in `domicile.pictureInPicture` and show one with `<app picture-in-picture="id">`.
+- 09a3ad4: The profile menu switches the page's profile's extensions on and off. Every profile now has every extension the config names, switched on or off in it, so one switched off keeps its data. A profile whose config names its `extensions` has those switches locked to the config; any other starts each extension on (off in a private profile) and leaves it to the user. Shells get `browser.setExtensionEnabled(profile, id, enabled)` and each profile's `extensions`, `enabledExtensions` and `lockedExtensions`.
+- 24b88fb: Dragging the title bar or edge an app draws itself, such as a GNOME app's header bar or Firefox's tab strip, moves or resizes its window. The compositor checks the press is still held, takes it from the app, and reports `WindowRequest.Move` or `WindowRequest.Resize` (with a `ResizeEdge`); Manganese runs the drag as it does a Meta drag.
+- 86c57d9: An agent let reach the entire desktop can be remembered, and comes in without asking from then on. A running agent's reach can be changed from the bar, and Settings › Agents lists every agent connected or remembered, to stop or forget. `domicile list-agents`, `stop-agent` and `forget-agent` do the same. The SDK adds `PortalAnswer.Agent(reach, remember)`, `PortalAnswer.Change()`, the dialog's `current` and `remembered`, `portals.changeAgent`, `portals.agents` and `portals.forgetAgent`; `AgentDialog` draws the Remember switch and the change dialog, and the capturing indicator and Manganese's bar a Change button.
+- 52e71af: Private windows are a private browser profile's: its extension switches say what runs there. The config's `extensions.settings.<id>.private` is gone, and a config that sets it is refused; so are the SDK's `inPrivate` on installed extensions and in `configureExtension()`, and the Settings app's and tray's "Allow in private windows". The tray now shows the extensions of the last focused page's browser profile ("Extensions in Work"): its icons are those switched on there, and its switches switch them in that profile, locked where the config sets them.
+- 5c11ddc: `domicile list-bindings` prints the running shell's keys and gestures in each
+  binding mode and what they run. A shell command can now answer, and
+  `domicile send-shell` prints the answer: Manganese's `get-workspaces` and
+  `get-tree` answer with JSON, as `swaymsg -t get_workspaces` and `get_tree` do.
+  
+  Breaking: `onCommand` may return `Ok({ output })`;
+  `shell.commands(help, bindings)` takes the bindings, which `bindKeys`
+  describes for you; and `shell.answer(sent, ran)` takes the command's `Result`.
+- befeb71: Gmail and Messages inboxes, the Gmail bar module and launcher bookmarks take a `profile`, the browser profile they open in, so two Gmail accounts can live in two profiles. A site's app window is now in a browser profile, its site's by default, and `domicile open --app --profile <id>`, `browser.openApp(url, { profile })` and `browser.fetch(url, { profile })` pick one.
+- 4a4f057: Electron apps on the engine behave more like their own Electron:
+  
+  - Closing a window asks the app first, so an app that closes to its tray, as Slack and Element do, keeps running there instead of quitting.
+  - `win.hide()`, `win.show()` and `show: false` hide and show a window, its page still running. The engine lists a hidden window with `isHidden`, and Manganese keeps it off every workspace until its app shows it.
+  - A window's own title (`setTitle`, or `page-title-updated` prevented) is the one the desktop shows, so Claude Desktop reads "Claude", not "index.html".
+  - `ipcRenderer` is an EventEmitter, so `ipcRenderer.emit` reaches the preload's own listeners. Element's preload calls it as it starts, and showed "Unable to load config file" without it.
+  - Manganese draws an app window with its app's icon, in its title bar and in the screenshot and screen cast pickers, instead of its page's.
+  - A window has the properties Electron gives for what its methods set: `autoHideMenuBar`, `menuBarVisible`, `fullScreen`, `resizable` and the rest, and its page `audioMuted`, `backgroundThrottling` and `userAgent`. Element reads `autoHideMenuBar` once its page loads.
+- 69247ca: The tray has a menu of every icon at its end. Pin or unpin any app or extension icon, switch extensions on and off, and change what each can do: its options, which websites it can read, private windows, local files and user scripts, or uninstall it. Settings your config sets show locked. Shells get the same through `domicile.extensions.installed`, `setEnabled`, `configure` and `uninstall`. `Menu` holds check, radio and submenu items, and `ListRow` takes `actions` beside a pressed row.
+- bc8db8f: Remove a copy from the clipboard history: `clipboard.remove(id)` in the SDK, and a Remove button and the Delete key in manganese's clipboard panel. Each entry says whether it is `current`; removing the current one empties the clipboard.
+- 9c805c4: Back and Forward list the pages that way on a long press or right click, as in Chrome. `<webview>` gains `history()`, `goToHistoryEntry()` and `goToHistoryEntryInNewWindow()` for shells' own menus.
+- a2cab16: `domicile exec <program> [<arg>...]` and the SDK's `KeyAction.Exec` start a program for any shell, found on the desktop's `PATH`, and say why when it does not start; a key's failed start is a notification. Manganese's `exec` command is gone: its `exec()` builds `KeyAction.Exec`. `domicile drag` replaces `pointer press`/`release`, which let go as each command ended, and `domicile type` presses Return for a line break. The MCP server gains an `exec` tool, and its `drag` holds the button.
+- da632d6: A shell can give you a way back from a VM or remote desktop viewer that holds your shortcuts. A chord bound `--inhibited Meta+Escape` stays the shell's while that window has the keyboard, and `keyboard.switchShortcutsInhibitor` turns the window's hold off and on. Manganese has a `shortcuts-inhibitor toggle` command to bind to it.
+- e4f3394: Right-click a video for "Picture in picture", and drag a picture-in-picture video's progress bar to move through it. Shells get the menu's `picture-in-picture` action with `canPictureInPicture` / `inPictureInPicture`, and `pictureInPicture.seek(id, seconds)`.
+- e7b707c: The profile menu pins a site to a browser profile, so it opens there from now on. The engine keeps the pins across restarts, under the config's own `browser.sites`: a site the config names shows locked. Shells get `browser.pin(site, profile)`, `browser.siteFor(url)` and each profile's `pinnedSites` and `configSites`.
+- 73dc50f: Keep one wallpaper instead of a new one every minute: turn off **Change the wallpaper every minute** on Settings' Shell page (`shell_options.wallpaper.rotate`). `<Wallpaper still />` keeps the photograph on screen and stops its minute timer.
+- e458dd7: The address bar starts with the page's browser profile, in its color. Its menu moves the page to another profile in place or opens it in a new window of one. Tabs of pages outside the default profile carry a dot of its color on their icon.
+- b95da52: An agent asks before it drives the desktop. `domicile mcp`'s first tool call runs `domicile agent`, which puts an `agent` dialog to the shell: the entire desktop, or only the windows the user checks. Every tool call after is checked against the answer, and the agent is listed as an `agent` capturing session, with what it did last, until it disconnects or the user stops it. The SDK parses them as `PortalKind.Agent`, `PortalAnswer.Agent` and `CapturingKind.Agent`; `<PortalDialogs />` draws the dialog and takes `omitAgents`; Manganese's bar shows each agent as a violet pill with a Stop button.
+- a5ade39: Games and VM viewers can lock the pointer (`zwp_pointer_constraints_v1`). The compositor offers the lock to the shell for the window under the pointer as `pointerConstraint`, and tells the client only once the shell holds a pointer lock on the window's `<app>` and reports it with `windows.pointerConstrained()`. The engine grants a shell's pointer lock with no click first and no browser bubble. Manganese locks for the focused window and lets go when the keyboard moves away. Confining the pointer to a window is offered but not taken yet.
+- 5315b06: A video entering picture-in-picture grows out of its place in the page, and "Back to tab" shrinks it back in. Shells read where it was from the video's `source`.
+- f268f2d: Email links ask which inbox, and which of its addresses, to write from, then open a new message in that inbox's window. `Inbox.Watched` takes a `write`, and an inbox's `InboxReading.Counted` may name the addresses it sends from; `gmailInbox` writes from the account.
+- 0c5f1ce: Text, a link or an image dragged onto a group's tabs opens in a new tab there, where the blue bar shows.
+
+### Patch Changes
+
+- 0492adf: Switching workspaces keeps a floating window that hangs off the screen on its own workspace, instead of sliding its off-screen part into view.
+- 5090cbd: The drop target and the selection tint draw over Firefox and Tor Browser windows.
+- 5a70826: A video entering picture-in-picture grows out of its page again, the close button shrinks it back too, and neither way flashes. `<app picture-in-picture>` fires `PICTURE_IN_PICTURE_SHOWN_EVENT` once it draws the video.
+- 57f6fe2: Floating windows no longer vanish behind tiled windows for a moment as the overview closes.
+- 5b3650f: Popups close when the desk changes under them. `PopupScene` closes every popup inside it when its `scene` key changes, and `PopupBoundary` closes its popups when its box moves. Manganese keys the scene on the overview, launcher, clipboard, each screen's workspace, fullscreen and scratchpad windows.
+- 4b7a878: The overview opens and closes more smoothly: the engine no longer waits for hidden workspaces' windows to draw, and opening or closing no longer restyles every part of every window.
+- f0a0a61: The built-in wallpaper photos download and decode only as large as the screens show them, not always at 4K.
+- d1b3ab9: A picture-in-picture video floats in its own shape instead of stretched into a square, and its back-to-tab and close buttons work.
+- eaa92c7: Showing a background app's window, such as Messages, plays the opening animation.
+- 7921005: Agents in control are their own bar item, `Agents` from `@domicile-desktop/manganese-bar-module-sharing/agents`, apart from the sharing indicator. The default bar puts it right after sharing.
+- e3d8320: A nested tab group's only window drags out past the group's own tab, so it leaves a group that is the first or last tab of its strip.
+- 876c824: The overview's workspace rings slide with `translate` as workspaces swap, on the compositor with the cards they ring.
+- 14704ae: The lock screen is above every window depth, so the overview's workspace outline blurs with the rest of the desk instead of staying sharp over it.
+- 9ea68bf: A window dropped on the side of a nested group's window splits beside the group, as the overlay shows, instead of joining the outer strip.
+- 1209f22: Firefox and Tor Browser windows slide, open, close and ease with the rest of the desktop. A client's popups are drawn with its window and play its motion.
+- Updated dependencies [6f4cabd]
+- Updated dependencies [02fe478]
+- Updated dependencies [b7d85c0]
+- Updated dependencies [7680c50]
+- Updated dependencies [0829254]
+- Updated dependencies [9478a19]
+- Updated dependencies [87ac040]
+- Updated dependencies [394ecc7]
+- Updated dependencies [8f74f44]
+- Updated dependencies [d3978bb]
+- Updated dependencies [2794947]
+- Updated dependencies [79166e4]
+- Updated dependencies [0e71fa1]
+- Updated dependencies [51a769e]
+- Updated dependencies [0ee4ce8]
+- Updated dependencies [d194a0d]
+- Updated dependencies [ce56535]
+- Updated dependencies [f5fbd04]
+- Updated dependencies [4acd3cd]
+- Updated dependencies [3aaca85]
+- Updated dependencies [d0fbc5b]
+- Updated dependencies [3977a25]
+- Updated dependencies [94f365b]
+- Updated dependencies [64bda78]
+- Updated dependencies [0492adf]
+- Updated dependencies [03dcccf]
+- Updated dependencies [996cc29]
+- Updated dependencies [5ef4689]
+- Updated dependencies [bcb180a]
+- Updated dependencies [a9b83d4]
+- Updated dependencies [a77b1e0]
+- Updated dependencies [3e37020]
+- Updated dependencies [2a1913f]
+- Updated dependencies [cd75f9a]
+- Updated dependencies [5090cbd]
+- Updated dependencies [d2a68f5]
+- Updated dependencies [c454256]
+- Updated dependencies [09a3ad4]
+- Updated dependencies [3bdac3b]
+- Updated dependencies [f268f2d]
+- Updated dependencies [fb07c3f]
+- Updated dependencies [24b88fb]
+- Updated dependencies [b0fad3c]
+- Updated dependencies [81215c5]
+- Updated dependencies [728d513]
+- Updated dependencies [d566f68]
+- Updated dependencies [86c57d9]
+- Updated dependencies [057faa5]
+- Updated dependencies [51a769e]
+- Updated dependencies [52e71af]
+- Updated dependencies [15b8ec4]
+- Updated dependencies [0b38007]
+- Updated dependencies [5a70826]
+- Updated dependencies [046d172]
+- Updated dependencies [dba9a81]
+- Updated dependencies [57f6fe2]
+- Updated dependencies [5c11ddc]
+- Updated dependencies [8c477cc]
+- Updated dependencies [382819f]
+- Updated dependencies [befeb71]
+- Updated dependencies [c726064]
+- Updated dependencies [4a4f057]
+- Updated dependencies [5b3650f]
+- Updated dependencies [4b7a878]
+- Updated dependencies [ebfad4b]
+- Updated dependencies [2bf4b1b]
+- Updated dependencies [1cbbfb5]
+- Updated dependencies [adb0ef5]
+- Updated dependencies [3e08ff0]
+- Updated dependencies [5a896a8]
+- Updated dependencies [637cc16]
+- Updated dependencies [bc4e5bf]
+- Updated dependencies [f0a0a61]
+- Updated dependencies [28238ca]
+- Updated dependencies [6a0772b]
+- Updated dependencies [d1b3ab9]
+- Updated dependencies [69247ca]
+- Updated dependencies [eaa92c7]
+- Updated dependencies [7921005]
+- Updated dependencies [537a8d8]
+- Updated dependencies [4799f21]
+- Updated dependencies [94e5909]
+- Updated dependencies [bc8db8f]
+- Updated dependencies [e821d1f]
+- Updated dependencies [46d7737]
+- Updated dependencies [e3d8320]
+- Updated dependencies [0c6e2df]
+- Updated dependencies [8ff882e]
+- Updated dependencies [876c824]
+- Updated dependencies [14704ae]
+- Updated dependencies [18c887f]
+- Updated dependencies [0a4d218]
+- Updated dependencies [3600d3b]
+- Updated dependencies [0a23f7c]
+- Updated dependencies [9c805c4]
+- Updated dependencies [9bd54ab]
+- Updated dependencies [9ea68bf]
+- Updated dependencies [a2cab16]
+- Updated dependencies [d6373e3]
+- Updated dependencies [09be8b7]
+- Updated dependencies [dabcc0c]
+- Updated dependencies [da632d6]
+- Updated dependencies [85ad296]
+- Updated dependencies [539ce11]
+- Updated dependencies [e4f3394]
+- Updated dependencies [e7b707c]
+- Updated dependencies [8a2777f]
+- Updated dependencies [8eb261d]
+- Updated dependencies [756c1bd]
+- Updated dependencies [73dc50f]
+- Updated dependencies [60e5932]
+- Updated dependencies [133ce8a]
+- Updated dependencies [e458dd7]
+- Updated dependencies [b95da52]
+- Updated dependencies [1209f22]
+- Updated dependencies [9478a19]
+- Updated dependencies [a85afe8]
+- Updated dependencies [3a8d01f]
+- Updated dependencies [c70a16a]
+- Updated dependencies [bab0ed1]
+- Updated dependencies [6e41263]
+- Updated dependencies [25522ef]
+- Updated dependencies [19cc2c5]
+- Updated dependencies [a5ade39]
+- Updated dependencies [5315b06]
+- Updated dependencies [f268f2d]
+- Updated dependencies [5fe0d76]
+- Updated dependencies [52a2a9c]
+- Updated dependencies [6e41263]
+- Updated dependencies [0c5f1ce]
+- Updated dependencies [dec9fc2]
+- Updated dependencies [6aad1fa]
+- Updated dependencies [b5edfcd]
+  - @domicile-desktop/component-library@2.2.0
+  - @domicile-desktop/manganese-bar-module-network@1.2.0
+  - @domicile-desktop/manganese-bar-module-bluetooth@1.1.3
+  - @domicile-desktop/manganese-page-requests@1.3.0
+  - @domicile-desktop/sdk@3.0.0
+  - @domicile-desktop/manganese-bar-module-tray@1.2.0
+  - @domicile-desktop/system-audio@1.2.0
+  - @domicile-desktop/manganese-bar-module-volume@2.0.3
+  - @domicile-desktop/manganese-window-management@2.0.0
+  - @domicile-desktop/manganese-bar-module-gmail@2.1.0
+  - @domicile-desktop/manganese-inbox-gmail@0.2.0
+  - @domicile-desktop/manganese-launcher@1.2.0
+  - @domicile-desktop/react@0.2.0
+  - @domicile-desktop/manganese-bar-module-sharing@1.2.0
+  - @domicile-desktop/manganese-bar-module-clock@1.0.4
+  - @domicile-desktop/manganese-lock@1.0.4
+  - @domicile-desktop/system-apps@1.3.0
+  - @domicile-desktop/manganese-notifications@2.1.0
+  - @domicile-desktop/manganese-inbox-google-messages@0.2.0
+  - @domicile-desktop/manganese-bar-module-workspace-switcher@1.2.1
+  - @domicile-desktop/manganese-wallpaper@1.2.0
+  - @domicile-desktop/manganese-clipboard@1.2.0
+  - @domicile-desktop/manganese-bar-module-downloads@0.1.3
+  - @domicile-desktop/manganese-bar@1.1.3
+  - @domicile-desktop/manganese-bar-module-battery@1.1.3
+  - @domicile-desktop/manganese-bar-module-brightness@2.0.3
+  - @domicile-desktop/manganese-bar-module-cast@0.1.3
+  - @domicile-desktop/manganese-bar-module-google-messages@1.0.3
+  - @domicile-desktop/manganese-bar-module-idle-inhibitor@1.1.3
+  - @domicile-desktop/manganese-bar-module-keymap@0.1.3
+  - @domicile-desktop/manganese-bar-module-launcher-button@1.1.1
+  - @domicile-desktop/manganese-bar-module-notifications@2.0.1
+  - @domicile-desktop/manganese-bar-module-theme-switch@1.1.3
+  - @domicile-desktop/manganese-host@2.0.3
+  - @domicile-desktop/manganese-quick-settings@1.0.3
+  - @domicile-desktop/system-backlight@1.1.3
+
+## 1.2.0
+
+### Minor Changes
+
+- c664ef4: Shells bind touchscreen swipes in from a screen's edge, written `edge:left`, `edge:right`, `edge:top`, `edge:bottom` or `edge`, beside their keys and touchpad gestures. A finger landing at an edge the shell binds waits until it is clearly coming in; a scroll or tap there still reaches the app underneath. Manganese swipes between a monitor's workspaces from its side edges.
+- 7371c33: In the overview, Meta+H/J/K/L moves between workspaces and Meta+Shift+H/J/K/L swaps the picked one with its neighbor, windows and all. The arrow keys move the way they point. Other window and workspace keys do nothing while it is open.
+- 62ccd23: Manganese has an overview: each monitor's workspaces at once, with their live windows. Open it with Meta+O, a four-finger pinch in, or the new button before the workspaces in the bar. Click a workspace or a window to go there, or drag a window onto another workspace to move it. A four-finger pinch out opens the launcher, whose button now shows a sparkle that twinkles when pointed at. The component library adds `AnimatedSparkleIcon`.
+- f592184: Shells bind touchpad gestures of three fingers or more beside their keys, in sway's `bindgesture` grammar such as `swipe:3:left`, and in the same modes. `DomicileHost.grabGesture()` and the `gesture` event carry every phase; `domicile.gestures` wraps them. Manganese swipes four fingers between a monitor's workspaces, and gains `workspace next_on_output` and `prev_on_output`.
+- 50318b4: The notifications panel's Do not disturb switch is now a Pause button in its header. Pause for 1 hour, until 8 AM tomorrow, or until you resume; the header says until when, and Resume ends it early. Clear all moves beside the Recent label. Do not disturb left on carries over as a pause until resumed.
+  
+  - `useNotifications` returns `pause`, `pauseFor` and `resume` in place of `doNotDisturb` and `setDoNotDisturb`.
+  - `NotificationDrawer` takes `pause`, `onPause` and `onResume` in place of `doNotDisturb` and `onDoNotDisturb`; `NotificationBell` and the drawer context take `paused`.
+  - The component library adds `Menu`, a menu opened from a button, and a `status` line on `PanelHeader`.
+
+### Patch Changes
+
+- 76c4390: Swapping workspaces in the overview slides each workspace's whole tile with its windows, not just the windows.
+- bc45b4c: Gmail's page no longer notifies the same mail again while its window is open.
+- b3e7457: Drag a nested group's tab along its strip or out of it, and move other tabs past it. The tab strip above a nested group no longer turns into a resize handle.
+- d69b2f4: A page's notification names its browser window, so only the Gmail inbox's own window has its duplicate notifications cleared; Gmail in another window notifies again.
+- 174918e: In the overview, Meta+H/J/K/L now shows which workspace it moved to with a white ring and moves on to the next monitor at the edge, and keys other than the overview's own (and lock, screenshot, volume and brightness) do nothing, so Meta+Enter no longer opens a terminal behind it.
+- e2418db: In the overview, the ring round the picked workspace slides with it as it swaps, and Meta+Shift+H/J/K/L swaps with a workspace on the next monitor at the edge. The ring under the pointer is fainter than the picked workspace's, so the two are easy to tell apart.
+- 56adc6f: The overview opens like a camera pulling back from the workspace you're on: every workspace moves together, the others coming in from the side they sit on, and the names settle in as it lands. Closing pushes back into the workspace you picked.
+- Updated dependencies [f9bbf5d]
+- Updated dependencies [e481089]
+- Updated dependencies [28e836c]
+- Updated dependencies [76c4390]
+- Updated dependencies [6930e8f]
+- Updated dependencies [c664ef4]
+- Updated dependencies [7371c33]
+- Updated dependencies [1af639c]
+- Updated dependencies [bc45b4c]
+- Updated dependencies [cd7e4ba]
+- Updated dependencies [eba7d0d]
+- Updated dependencies [b3e7457]
+- Updated dependencies [62ccd23]
+- Updated dependencies [55194ce]
+- Updated dependencies [8375015]
+- Updated dependencies [af7415e]
+- Updated dependencies [bb1e4cb]
+- Updated dependencies [c1988f7]
+- Updated dependencies [f6dc5b2]
+- Updated dependencies [d69b2f4]
+- Updated dependencies [e2a04a5]
+- Updated dependencies [e81703a]
+- Updated dependencies [8eaae53]
+- Updated dependencies [174918e]
+- Updated dependencies [e2418db]
+- Updated dependencies [1df09a6]
+- Updated dependencies [f592184]
+- Updated dependencies [18413ff]
+- Updated dependencies [69fe0d8]
+- Updated dependencies [3d22f74]
+- Updated dependencies [92a4035]
+- Updated dependencies [a354497]
+- Updated dependencies [280ce42]
+- Updated dependencies [75708d7]
+- Updated dependencies [9246b97]
+- Updated dependencies [50318b4]
+- Updated dependencies [f4f993a]
+- Updated dependencies [cdb3534]
+- Updated dependencies [87ad25a]
+- Updated dependencies [56adc6f]
+- Updated dependencies [eeb9468]
+  - @domicile-desktop/component-library@2.1.0
+  - @domicile-desktop/manganese-bar-module-workspace-switcher@1.2.0
+  - @domicile-desktop/manganese-window-management@1.3.0
+  - @domicile-desktop/sdk@2.2.0
+  - @domicile-desktop/manganese-notifications@2.0.0
+  - @domicile-desktop/manganese-inbox-gmail@0.1.2
+  - @domicile-desktop/manganese-bar-module-launcher-button@1.1.0
+  - @domicile-desktop/manganese-bar-module-network@1.1.2
+  - @domicile-desktop/system-apps@1.2.0
+  - @domicile-desktop/manganese-bar@1.1.2
+  - @domicile-desktop/manganese-bar-module-notifications@2.0.0
+  - @domicile-desktop/manganese-bar-module-battery@1.1.2
+  - @domicile-desktop/manganese-bar-module-bluetooth@1.1.2
+  - @domicile-desktop/manganese-bar-module-brightness@2.0.2
+  - @domicile-desktop/manganese-bar-module-cast@0.1.2
+  - @domicile-desktop/manganese-bar-module-clock@1.0.3
+  - @domicile-desktop/manganese-bar-module-downloads@0.1.2
+  - @domicile-desktop/manganese-bar-module-gmail@2.0.2
+  - @domicile-desktop/manganese-bar-module-google-messages@1.0.2
+  - @domicile-desktop/manganese-bar-module-idle-inhibitor@1.1.2
+  - @domicile-desktop/manganese-bar-module-keymap@0.1.2
+  - @domicile-desktop/manganese-bar-module-sharing@1.1.2
+  - @domicile-desktop/manganese-bar-module-theme-switch@1.1.2
+  - @domicile-desktop/manganese-bar-module-tray@1.1.2
+  - @domicile-desktop/manganese-bar-module-volume@2.0.2
+  - @domicile-desktop/manganese-clipboard@1.1.2
+  - @domicile-desktop/manganese-host@2.0.2
+  - @domicile-desktop/manganese-launcher@1.1.2
+  - @domicile-desktop/manganese-lock@1.0.3
+  - @domicile-desktop/manganese-quick-settings@1.0.2
+  - @domicile-desktop/manganese-wallpaper@1.1.2
+  - @domicile-desktop/react@0.1.2
+  - @domicile-desktop/system-audio@1.1.2
+  - @domicile-desktop/system-backlight@1.1.2
+  - @domicile-desktop/manganese-inbox-google-messages@0.1.2
+
+## 1.1.1
+
+### Patch Changes
+
+- 93e6a4b: Put the tray right after the launcher button again, with no space between them.
+- Updated dependencies [20f560e]
+- Updated dependencies [fdad979]
+- Updated dependencies [a333799]
+  - @domicile-desktop/manganese-bar-module-launcher-button@1.0.2
+  - @domicile-desktop/sdk@2.1.0
+  - @domicile-desktop/manganese-window-management@1.2.0
+  - @domicile-desktop/manganese-bar-module-workspace-switcher@1.1.1
+  - @domicile-desktop/component-library@2.0.1
+  - @domicile-desktop/manganese-bar-module-battery@1.1.1
+  - @domicile-desktop/manganese-bar-module-bluetooth@1.1.1
+  - @domicile-desktop/manganese-bar-module-brightness@2.0.1
+  - @domicile-desktop/manganese-bar-module-cast@0.1.1
+  - @domicile-desktop/manganese-bar-module-downloads@0.1.1
+  - @domicile-desktop/manganese-bar-module-gmail@2.0.1
+  - @domicile-desktop/manganese-bar-module-google-messages@1.0.1
+  - @domicile-desktop/manganese-bar-module-idle-inhibitor@1.1.1
+  - @domicile-desktop/manganese-bar-module-keymap@0.1.1
+  - @domicile-desktop/manganese-bar-module-network@1.1.1
+  - @domicile-desktop/manganese-bar-module-sharing@1.1.1
+  - @domicile-desktop/manganese-bar-module-tray@1.1.1
+  - @domicile-desktop/manganese-bar-module-volume@2.0.1
+  - @domicile-desktop/manganese-clipboard@1.1.1
+  - @domicile-desktop/manganese-host@2.0.1
+  - @domicile-desktop/manganese-inbox-gmail@0.1.1
+  - @domicile-desktop/manganese-launcher@1.1.1
+  - @domicile-desktop/manganese-lock@1.0.2
+  - @domicile-desktop/manganese-notifications@1.1.1
+  - @domicile-desktop/manganese-wallpaper@1.1.1
+  - @domicile-desktop/react@0.1.1
+  - @domicile-desktop/system-apps@1.1.1
+  - @domicile-desktop/system-audio@1.1.1
+  - @domicile-desktop/system-backlight@1.1.1
+  - @domicile-desktop/manganese-bar@1.1.1
+  - @domicile-desktop/manganese-bar-module-clock@1.0.2
+  - @domicile-desktop/manganese-bar-module-notifications@1.1.1
+  - @domicile-desktop/manganese-bar-module-theme-switch@1.1.1
+  - @domicile-desktop/manganese-quick-settings@1.0.1
+  - @domicile-desktop/manganese-inbox-google-messages@0.1.1
+
+## 1.1.0
+
+### Minor Changes
+
+- 3980a9a: A `Cast` bar item lists the TVs nearby: extend the desktop onto one, or cast what the share picker picks to it. `@domicile-desktop/sdk/cast` runs the casts, and `<PortalDialogs />` answers a cast's own ScreenCast request. No backend finds TVs yet, so the item stays hidden.
+- 623860a: While a TV is cast to, the desk holds off idle blanking and holds notification banners, which the TV could show. `inhibitIdle` takes the reason the portal is told.
+- c429bd5: The notifications panel has a Do not disturb switch. While it is on, only critical notifications pop up; the rest still collect in the panel, and the bell shows struck through.
+- 9fe15f8: Downloads from every window, browser and app alike, now show in one Downloads item on the bar, shown while there are any. It says how far the downloads in progress have come, and its panel lists each download with where it came from, to cancel, open, show in its folder, or remove. The address bar's downloads chip and the downloads popup over the page are gone.
+  
+  The engine keeps one list of the desk's downloads, so a download outlives its window. The SDK reads it as `domicile.downloads` (`list`, `cancel`, `remove`, `clear`, and a `change` event); `<webview>`'s per-page download properties, `clearCompletedDownloads`, `removeCompletedDownload` and `downloadschange` are removed.
+- f71cc09: The Downloads bar item's panel opens by itself as a download starts, on the screen with the keyboard, and stays until dismissed. Removed downloads slide out as cleared notifications do. As the last download finishes, the item eases from its percent to a check and "Done", then back to its icon. Opening a file no app opens says so, in the downloads panel and in the launcher, instead of doing nothing.
+  
+  - `LeavingRow` and `useLeavingRows` (component library) hold the notification drawer's arrive and leave motion; `ListRow` takes it as `motion`.
+  - `Bar` has `popsUp`: whether an item may open its panel by itself.
+  - `opens` and `nothingOpens` (`@domicile-desktop/system-apps/opens`) ask `domicile open --which` before opening a file.
+  - `Launcher` takes `opens`.
+- b49fa3a: Add a Google Messages bar item: Messages for web in a panel, with a count of its new messages. Popovers can stay mounted while closed and open from triggers on other bars, and a bar item's panel can keep the keyboard.
+- a113605: Inboxes open as app windows instead of a page in the notifications drawer. Messages is one window that keeps running in the background: closing it hides it. Each Gmail account has one window, reused by its inbox row, its bar counter and its new-mail notifications. `Inbox.Page` is replaced by `Inbox.Window`, and an inbox's `launcherName` adds a launcher entry that opens its window.
+- be59aae: Inboxes in the notification drawer: `runManganese({ inboxes })` lists inboxes above the notifications, and their unread conversations count toward the bell. An inbox is plain data (`Inbox.Watched` or `Inbox.Page`, from `@domicile-desktop/manganese-notifications/inbox`). New packages `@domicile-desktop/manganese-inbox-gmail` (`gmailInbox`) and `@domicile-desktop/manganese-inbox-google-messages` (`messagesInbox`, which opens in the drawer, widened, with a back button). The Gmail and Google Messages bar items stay, and export what the inboxes share. `SlideOver` gains `keepMounted`, `onBack` and `wide`.
+- 10ee944: A keep awake pill in the default bar shows while anything keeps the screens on, names the apps, and turns off your own hold. Quick settings' button drops its eye, and `KeepAwakeIndicator` is gone.
+- 44d0983: Switch keyboard layouts at runtime. `input.keyboard.keymaps` lists named keymaps; the first is the one the desktop starts on. The `keymap next` and `keymap <name>` commands switch every keyboard and show a toast, and the new `Keymap` bar item, in the default bar left of the theme toggle and on the lock screen, shows and switches it. The item's list and the toast show xkb's name for each layout. A switch lasts until the desktop restarts. The shell option `keymap.hideDefault` hides the item on the first keymap, and the Settings app's Keyboard page edits the list.
+  
+  The component library adds `ChoiceRow` (`RadioRow`, `CheckboxRow` and `ChoiceList`), the screenshot picker's rows as a component, and `ChoiceToast` takes a `detail` line.
+- 5bdc699: The launcher previews an inbox by its account, unread count and newest unread mail, instead of the command it runs.
+- 3757596: Manganese ships its CSS prebuilt, and the shell builder runs no Panda step: it only transpiles and bundles. Style custom bar items with a CSS import.
+- 1ad2756: Volume, microphone and brightness keys show the new level in a notice on the focused screen.
+- fccc784: Automatic brightness and a night light, as on macOS. The backlight follows the room's light from iio-sensor-proxy and learns from the levels the user sets. The night light warms every monitor from sunset to sunrise in the time zone's city, or on custom hours, with a switch in the brightness popover. Both are on by default and set in the Settings app's Shell page or under `shell_options`. Shells set the color temperature with `domicile.displays.setColorTemperature(kelvin)`.
+- a1f9bb9: `QuickSettings` moves to its own package, `@domicile-desktop/manganese-quick-settings`. `@domicile-desktop/manganese/QuickSettings` is gone. The separate hardware bar items stay.
+- 341debf: Quick settings: one bar item (`@domicile-desktop/manganese/QuickSettings`) replaces the theme, keep awake, brightness, volume, Bluetooth, network and battery items in `DEFAULT_BAR` and `LOCK_BAR`. Its button shows the network, sound and battery, plus the eye while the screens are kept on and Bluetooth while a device is connected. Its panel has labeled tiles (Wi-Fi or Wired, Bluetooth, Keep awake, Night light, Dark mode), the brightness and volume sliders, and the battery in words with the time left, and a Settings button. A tile's arrow opens the item's panel in place. Each hardware item exports its parts as `./quick-settings`; the component library adds `QuickTile`, and `system-battery` reads UPower's `TimeToEmpty` as `secondsLeft`.
+- f8b1742: New manganese command, for a key or `domicile send-shell`: `night-light` toggles the night light, as the brightness popover's switch does.
+- e97b6b2: New manganese commands, for a key or `domicile send-shell`: `virtual-monitor add [<width>x<height>]` adds a monitor with no connector, and `virtual-monitor remove` removes the newest one added.
+- 0abccd9: New manganese commands, for a key or `domicile send-shell`: `notifications` toggles the notification drawer, `notifications clear` clears it, and `idle-inhibitor` toggles keeping the screens on.
+- 2d0838f: The shell builder loads the project's own `vite.config`, so a shell can add tools such as Tailwind. The builder's shell output settings and Domicile's packages override the config. Without one, it transpiles and bundles only. Manganese exports its Panda config, for a shell's own Panda setup.
+- 0bd0d2a: The desktop draws its text in Inter, which ships with it, instead of the computer's default sans-serif face. The manganese `font` option picks another installed face.
+- e039233: The wallpaper rotation has 226 dark and 422 light photos, each checked for resolution, license and brightness, shown in a fresh random order each time through. `runManganese({ wallpapers: { dark, light } })` sets each theme's photos: web addresses, image files and folders of images. `DEFAULT_WALLPAPERS` and `commonsPhoto` help build the list.
+
+### Patch Changes
+
+- 8fa9c05: Automatic brightness and the shared backlight move into `@domicile-desktop/system-backlight`: `./auto-brightness`, `./shared-backlight`, `./host-backlight` and `./host-ambient-light` (no React), and `./react` with `useBacklightLevel`, `useHasBacklight`, `useAutoBrightness` and `deskBacklight`. The brightness bar module no longer exports `./desk-backlight`, `./useAutoBrightness` or `./fixture` (now `system-backlight/fixture`).
+- a2def76: Rework the clipboard history to look and steer like the launcher: a search box that narrows the copies, one highlight for keyboard and pointer, readable rows with a text or link glyph, and the previous copy highlighted on open so Enter swaps back. The launcher's result rows move to the component library as `ResultList`, `RowTile` and `Marked`.
+- 9d0934e: Network details can be copied. `DetailList` values can be selected, and a `copyable` row shows a copy button on each line under the pointer. Wi-Fi and wired details offer one for each address, gateway, DNS server, interface name and hardware address. DNS servers sit one to a line.
+- bb92965: Windows moving into a new split or between tiling and floating no longer stretch their contents. The window's box eases into place and crops the contents, which stay at their real size.
+- 1062efc: A workspace switch slides normally onto a browser window whose page has a dialog, file picker or find bar open.
+- ab2d2f0: The engine hands `Shell` the typed `Domicile` and an app's `main` the `AppDomicile`, built by the SDK's layer, which the engine bundles. Shells and apps no longer call `desktop()`/`appDesktop()`. The SDK drops `system()`, the portal watch helpers and `./appearance` from its public API; use the `Domicile` namespaces.
+- ecd3fba: An extension's `action.openPopup()` opens its popup in the tray, so Phantom's tray button opens Phantom. The SDK reports the request as `extensions.on("popup")`.
+- 62a671f: An extension's `sidePanel.open()` opens its side panel as a tiled window of its own, with no address bar, so Phantom, which opens in its side panel by default from 26.37, opens again. A popup an extension asks for opens under the icon that was clicked, on that monitor, not on the focused one; the tray state gains `clicked`.
+- 54472b5: Bar items ease in, out and between widths: each sits in a new `FluidItem`, which follows its content's width, fades as it comes and goes, and keeps what left drawn until it has faded. Quick settings' icons do the same. `QuickSettingsParts.Indicators` is now a list of components, one per icon.
+- 64b22f3: Focus follows the pointer while Meta is held.
+- 6730912: A browser window hidden behind a tab can be screenshotted, previewed and shared: the engine lists it as `isCaptured` while a capture runs, and manganese keeps it laid out under the shown tab. The screenshot and share pickers keep their size when a pick shows a preview. A shared screen's cursor reaches consumers that read it as metadata, such as Chrome.
+- 2d2289b: Leave closed inboxes' windows out of the screenshot, share and record pickers. `PortalDialogs` takes `closedBrowsers`, the browser windows a shell keeps running but shows as closed; `closedBrowsersOf` lists a manganese desktop's.
+- 7a29c8f: Icons in the bar, quick settings and level notices move when their state changes or they are pointed at: the bell swings, Wi-Fi arcs fill out, Bluetooth dots slide out, speaker waves pulse, a slash draws across what is off, the dark mode sun turns to a moon, and more. New `Animated*Icon` components and `_controlHover` / `_controlActive` conditions in the component library. The notifications bar item no longer exports a Panda preset.
+- 3ded272: Pressing a notification from an inbox in a window, such as Messages, brings up that inbox's window, whether or not its page asks to be in front.
+- d4b9da4: The bell counts an inbox's new mail or texts once: its own notifications stay out of the count, since its unread conversations already add to it. Every inbox names the sender its notifications arrive under, `notifiesAs`, and `useNotifications` takes the senders to leave out.
+- 9d4a876: The keep awake pill names the website a browser window keeps the screens on for ("Kept awake by youtube.com"), with its icon, instead of the engine. `<webview>` gains `wakeLock` and `domicile-wake-lock-change`, and the compositor lists the engine's own hold as `domicile-browser`.
+- dc90c70: The launcher's inbox preview is centered at any height, shows up to eight newest unread emails, and marks an inbox with nothing unread with a check.
+- cd02e0e: The volume, microphone and brightness toast is larger, with a big icon, the level as a number and a thick meter. Pressing a key again while it is up updates it in place instead of showing it again. The component library adds `LevelToast`.
+- 8946a22: Manganese mounts with `@domicile-desktop/react`'s `mount`, so it runs in strict mode and shows an error in place of the desktop if it throws.
+- e781b22: Moving a window into or out of a group nested in a tab moves only that window: the outer tab strip no longer flies out of or into the group's well, and the group's tab eases to its new slot instead of jumping.
+- 6b2a242: Nested tab groups animate and light properly: a tab switch or new window in a nested group no longer zooms its strip in from the outer group's, switching away from a nested group no longer shrinks its windows away, and a group selected inside a tab is lit around its own windows.
+- 1fcf33a: The notification drawer opens as a panel under the bell, like quick settings, instead of sliding in from the screen's edge. Its sections have clearer headings, inbox rows are tighter, and each notification sits on its own tile. "Clear all" is in a quieter footer. An inbox's page, such as Messages, widens the panel and has a back button.
+  
+  `NotificationsDrawer` (from `notifications-context`) now holds a popover `handle` that every bell opens, in place of `open(screen)`. `NotificationDrawer` takes `handle`, `onOpen(screen)` and `onClose()` in place of `onOpenChange`.
+- 3146073: Each package asks for the bun and Node its workspace does: `engines` is `bun >=1.4.2`, `node >=24`.
+- c15ba93: Shells and manganese packages take the typed `Domicile` instead of the raw host. `PortalDialogs` takes `domicile` (no more `host`/`desktopOf`), `usePortalWallpaper` and manganese-host's helpers take `Domicile` slices, and the SDK's `bindKeys`, `fireGlobalShortcuts`, `watchShellOptions` and `casting` take namespaces. Adds `portals.fireShortcut`.
+- 2fe5852: Everything that took `system(domicile)` takes `desktop(domicile)`, or the namespace it calls.
+  
+  - SDK: `keyboard.keymaps` and `keyboard.selectKeymap`. `watchMenu`, `readIconTheme`, `watchIconTheme` and `previewFile` take `{ dbus }` or `{ files }`. `MenuSystem`, `IconThemeSystem` and `PreviewSystem` are `MenuDesktop`, `IconThemeDesktop` and `PreviewDesktop`.
+  - system-apps: functions take `AppsDesktop` (`./apps-desktop`). `./fake-system`'s `fakeSystem` is `./fake-desktop`'s `fakeDesktop`.
+  - component-library: `AppChooser`'s `system` prop is `domicile`; `PortalDialogs`' `systemOf` is `desktopOf`, and its `host` is a whole `DomicileHost`; `systemFolders` is `desktopFolders`, over `domicile.files`; `usePictureUrl` and `useApps` take `domicile.files` and `AppsDesktop`.
+- a5bff8c: Applications' dialogs take the keyboard while they are up, so a file chooser's box takes typing instead of the window behind it.
+- c4fe915: The screenshot picker lists what to save beside one preview of the desk, which outlines the pick with its size. It fits on the screen, arrow keys move through the list, and a Copy button copies the pick.
+- b1041f8: The last package-specific scripts leave `scripts/`: `dev-shell` becomes a package the shells' `start:dev` runs, docs media capture moves into the site, `update-engine-release.sh` and the IDL check into the engine, and `smoke-compositor.sh` into the e2e harness.
+- 45c846a: The Meta+A selection tint covers a tab group's open tab too.
+- 0bbe0f9: An accent tint covers the container Meta+A selects, tabs and windows included. It replaces the accent line along a selected group's tabs.
+- 96a82ac: The user guide's `shell_options` examples nest groups, as the config reads them: `{ "clock": { "format": "12h" } }`, not `"clock.format"`.
+- 113dabe: The boot splash crossfades into manganese's themed background instead of white.
+- 1971d87: React hooks for system state. Each `system-*` package has a `/react` with hooks and one watch per desktop: `useBattery`, `useBluetooth`, `useNetwork`, `useWifi`, `useAudio` and more. `@domicile-desktop/react` gains the shared watches (`sharedWatch`, `perDesktop`, `useSharedWatch`, `useDeskWatch`, `watchPresence`). manganese-host's `domicile-context`, `per-host`, `shared-watch`, `useSharedWatch` and `watch-presence` move there, and manganese uses `<DomicileProvider>`.
+- f45bf2b: Dragging a window over any part of a tab strip adds it as a tab beside the nearest tab, shown as a line between the tabs. The drop overlay is drawn over open tabs.
+- 4096040: Pressing a title bar or tab inside a selected group selects just that window. A title bar's float and fullscreen buttons act on their own window, never the selected group, and a tab of a floating group tiles alone. `Stage` takes `onBarPress`, and `WindowAction.WindowBarPressed` is new.
+- de5d134: Document adding items to the default top bar with `DEFAULT_BAR`.
+- 6c3db42: A virtual monitor can be resized in place with `resize`, keeping its output, windows and casts.
+- 0c58b28: `pointer.warp` takes an `unlessOver` box: the engine leaves the pointer where it is while it is over that box, including over a browser window's page, which the shell cannot see. Manganese passes the newly focused window's frame, so the pointer stays put when it is already on that window.
+- d3847ed: The pointer stays put when focus moves to a window that lands under it, title bar included, such as a neighbor sliding in after a close.
+- Updated dependencies [aa215a9]
+- Updated dependencies [a3c11aa]
+- Updated dependencies [bafd922]
+- Updated dependencies [fe90bca]
+- Updated dependencies [8fa9c05]
+- Updated dependencies [77fd631]
+- Updated dependencies [1caba05]
+- Updated dependencies [9e60e1e]
+- Updated dependencies [6bbc80b]
+- Updated dependencies [a62f35a]
+- Updated dependencies [923e65b]
+- Updated dependencies [cb4d2f9]
+- Updated dependencies [44eb13c]
+- Updated dependencies [3980a9a]
+- Updated dependencies [623860a]
+- Updated dependencies [17b142c]
+- Updated dependencies [c7a232d]
+- Updated dependencies [59b3d65]
+- Updated dependencies [66d220b]
+- Updated dependencies [c99bfef]
+- Updated dependencies [d961736]
+- Updated dependencies [479cb5e]
+- Updated dependencies [a2def76]
+- Updated dependencies [d3a65c5]
+- Updated dependencies [eca2588]
+- Updated dependencies [f15f43a]
+- Updated dependencies [487c705]
+- Updated dependencies [7c8d9e2]
+- Updated dependencies [fc3ee2f]
+- Updated dependencies [9d0934e]
+- Updated dependencies [bb92965]
+- Updated dependencies [a9a62e8]
+- Updated dependencies [fa78a81]
+- Updated dependencies [509f948]
+- Updated dependencies [1062efc]
+- Updated dependencies [a2ee8ea]
+- Updated dependencies [c429bd5]
+- Updated dependencies [22844b3]
+- Updated dependencies [c80cd2a]
+- Updated dependencies [e455955]
+- Updated dependencies [c03a44b]
+- Updated dependencies [9fe15f8]
+- Updated dependencies [f71cc09]
+- Updated dependencies [aeb6f92]
+- Updated dependencies [7c948b4]
+- Updated dependencies [f3cb310]
+- Updated dependencies [e60eb1f]
+- Updated dependencies [40f5af3]
+- Updated dependencies [ab2d2f0]
+- Updated dependencies [17064a7]
+- Updated dependencies [a88ce23]
+- Updated dependencies [ecd3fba]
+- Updated dependencies [0e8c788]
+- Updated dependencies [62a671f]
+- Updated dependencies [a1569c6]
+- Updated dependencies [6fecbbd]
+- Updated dependencies [258d9aa]
+- Updated dependencies [d9f5353]
+- Updated dependencies [fb9e591]
+- Updated dependencies [14e6071]
+- Updated dependencies [56e1c22]
+- Updated dependencies [e0bf6c2]
+- Updated dependencies [7646678]
+- Updated dependencies [920763e]
+- Updated dependencies [98d378e]
+- Updated dependencies [83f9f2d]
+- Updated dependencies [54472b5]
+- Updated dependencies [64b22f3]
+- Updated dependencies [542a309]
+- Updated dependencies [e42226f]
+- Updated dependencies [506b12f]
+- Updated dependencies [a390b06]
+- Updated dependencies [00e5da2]
+- Updated dependencies [75b9403]
+- Updated dependencies [bbcc610]
+- Updated dependencies [73dd960]
+- Updated dependencies [fd40a91]
+- Updated dependencies [690c592]
+- Updated dependencies [3f7e261]
+- Updated dependencies [b49fa3a]
+- Updated dependencies [9f441cd]
+- Updated dependencies [2b1b80f]
+- Updated dependencies [4856cc9]
+- Updated dependencies [35b8470]
+- Updated dependencies [c9c75a8]
+- Updated dependencies [8bc5b85]
+- Updated dependencies [6730912]
+- Updated dependencies [2a87739]
+- Updated dependencies [2d2289b]
+- Updated dependencies [7a29c8f]
+- Updated dependencies [a113605]
+- Updated dependencies [f6f6e5b]
+- Updated dependencies [d4b9da4]
+- Updated dependencies [4967b5d]
+- Updated dependencies [be59aae]
+- Updated dependencies [a999398]
+- Updated dependencies [9b8a4f0]
+- Updated dependencies [4917e8f]
+- Updated dependencies [9d4a876]
+- Updated dependencies [10ee944]
+- Updated dependencies [44d0983]
+- Updated dependencies [7ac9e00]
+- Updated dependencies [f18b865]
+- Updated dependencies [dc90c70]
+- Updated dependencies [5bdc699]
+- Updated dependencies [e612f06]
+- Updated dependencies [6825067]
+- Updated dependencies [cd02e0e]
+- Updated dependencies [452a746]
+- Updated dependencies [840418d]
+- Updated dependencies [7aa450b]
+- Updated dependencies [57b5b1f]
+- Updated dependencies [1ad2756]
+- Updated dependencies [b2c6fd5]
+- Updated dependencies [a472a59]
+- Updated dependencies [93f015d]
+- Updated dependencies [b85d9bb]
+- Updated dependencies [e781b22]
+- Updated dependencies [01b9340]
+- Updated dependencies [6b2a242]
+- Updated dependencies [558794b]
+- Updated dependencies [59b63cd]
+- Updated dependencies [9a0cf19]
+- Updated dependencies [2425185]
+- Updated dependencies [35bf5de]
+- Updated dependencies [fccc784]
+- Updated dependencies [2bf4b18]
+- Updated dependencies [0aa24da]
+- Updated dependencies [e1205bb]
+- Updated dependencies [cd83e49]
+- Updated dependencies [40d7378]
+- Updated dependencies [cbaa64e]
+- Updated dependencies [1fcf33a]
+- Updated dependencies [c4b7781]
+- Updated dependencies [670713c]
+- Updated dependencies [cd52ce3]
+- Updated dependencies [e7cbd52]
+- Updated dependencies [8bc5b85]
+- Updated dependencies [4ee2c21]
+- Updated dependencies [3146073]
+- Updated dependencies [bbf849b]
+- Updated dependencies [d210cae]
+- Updated dependencies [d95ffb2]
+- Updated dependencies [e83ec4a]
+- Updated dependencies [7a786a4]
+- Updated dependencies [4759ab2]
+- Updated dependencies [48ab992]
+- Updated dependencies [3bb9bd5]
+- Updated dependencies [0f4582e]
+- Updated dependencies [d80e2f5]
+- Updated dependencies [58d2cfe]
+- Updated dependencies [c15ba93]
+- Updated dependencies [2fe5852]
+- Updated dependencies [1f1775a]
+- Updated dependencies [a5bff8c]
+- Updated dependencies [52a1d65]
+- Updated dependencies [3e5b976]
+- Updated dependencies [50f2549]
+- Updated dependencies [d138939]
+- Updated dependencies [9a2597b]
+- Updated dependencies [a1f9bb9]
+- Updated dependencies [4064278]
+- Updated dependencies [f4a973d]
+- Updated dependencies [341debf]
+- Updated dependencies [ae7874c]
+- Updated dependencies [599d60f]
+- Updated dependencies [74a9564]
+- Updated dependencies [75799a0]
+- Updated dependencies [2430e48]
+- Updated dependencies [9fd298a]
+- Updated dependencies [c4fe915]
+- Updated dependencies [b1041f8]
+- Updated dependencies [20a1fc5]
+- Updated dependencies [065ff4b]
+- Updated dependencies [1e2aeca]
+- Updated dependencies [45c846a]
+- Updated dependencies [0bbe0f9]
+- Updated dependencies [acfe355]
+- Updated dependencies [b39d80e]
+- Updated dependencies [21b82af]
+- Updated dependencies [427c184]
+- Updated dependencies [ee63a45]
+- Updated dependencies [f8b1742]
+- Updated dependencies [e97b6b2]
+- Updated dependencies [0abccd9]
+- Updated dependencies [66bfb0d]
+- Updated dependencies [5a6a4fc]
+- Updated dependencies [ca8979b]
+- Updated dependencies [9664607]
+- Updated dependencies [dc66097]
+- Updated dependencies [25b9bd3]
+- Updated dependencies [113dabe]
+- Updated dependencies [0bd0d2a]
+- Updated dependencies [d9f5353]
+- Updated dependencies [6a34b99]
+- Updated dependencies [da8b0a7]
+- Updated dependencies [1971d87]
+- Updated dependencies [48d5b1a]
+- Updated dependencies [559480f]
+- Updated dependencies [f45bf2b]
+- Updated dependencies [4096040]
+- Updated dependencies [078546d]
+- Updated dependencies [46f285a]
+- Updated dependencies [b741b92]
+- Updated dependencies [570e7bb]
+- Updated dependencies [2edc3c1]
+- Updated dependencies [b241f68]
+- Updated dependencies [5d2376e]
+- Updated dependencies [44f23d6]
+- Updated dependencies [6c3db42]
+- Updated dependencies [9c89f16]
+- Updated dependencies [ca86667]
+- Updated dependencies [e039233]
+- Updated dependencies [7333b15]
+- Updated dependencies [0c58b28]
+- Updated dependencies [d3847ed]
+- Updated dependencies [ee1cc17]
+- Updated dependencies [eb6b52a]
+- Updated dependencies [d862eaa]
+- Updated dependencies [8b5c0ca]
+- Updated dependencies [42f1cd0]
+- Updated dependencies [1d6f437]
+- Updated dependencies [63728a9]
+- Updated dependencies [b4a16b1]
+- Updated dependencies [bc587f5]
+  - @domicile-desktop/manganese-window-management@1.1.0
+  - @domicile-desktop/manganese-notifications@1.1.0
+  - @domicile-desktop/component-library@2.0.0
+  - @domicile-desktop/sdk@2.0.0
+  - @domicile-desktop/system-backlight@1.1.0
+  - @domicile-desktop/manganese-bar-module-brightness@2.0.0
+  - @domicile-desktop/manganese-bar-module-bluetooth@1.1.0
+  - @domicile-desktop/manganese-bar-module-cast@0.1.0
+  - @domicile-desktop/manganese-bar-module-google-messages@1.0.0
+  - @domicile-desktop/manganese-bar-module-keymap@0.1.0
+  - @domicile-desktop/manganese-bar-module-network@1.1.0
+  - @domicile-desktop/manganese-bar-module-notifications@1.1.0
+  - @domicile-desktop/manganese-bar-module-volume@2.0.0
+  - @domicile-desktop/manganese-quick-settings@1.0.0
+  - @domicile-desktop/manganese-bar-module-gmail@2.0.0
+  - @domicile-desktop/manganese-bar-module-idle-inhibitor@1.1.0
+  - @domicile-desktop/manganese-bar-module-launcher-button@1.0.1
+  - @domicile-desktop/manganese-bar@1.1.0
+  - @domicile-desktop/manganese-bar-module-battery@1.1.0
+  - @domicile-desktop/system-audio@1.1.0
+  - @domicile-desktop/manganese-host@2.0.0
+  - @domicile-desktop/manganese-bar-module-clock@1.0.1
+  - @domicile-desktop/manganese-bar-module-workspace-switcher@1.1.0
+  - @domicile-desktop/manganese-bar-module-tray@1.1.0
+  - @domicile-desktop/manganese-bar-module-sharing@1.1.0
+  - @domicile-desktop/manganese-clipboard@1.1.0
+  - @domicile-desktop/manganese-launcher@1.1.0
+  - @domicile-desktop/manganese-bar-module-theme-switch@1.1.0
+  - @domicile-desktop/react@0.1.0
+  - @domicile-desktop/manganese-bar-module-downloads@0.1.0
+  - @domicile-desktop/manganese-lock@1.0.1
+  - @domicile-desktop/system-apps@1.1.0
+  - @domicile-desktop/manganese-inbox-gmail@0.1.0
+  - @domicile-desktop/manganese-inbox-google-messages@0.1.0
+  - @domicile-desktop/manganese-wallpaper@1.1.0
+
+## 1.0.0
+
+### Major Changes
+
+- 2056529: The first release.
+
+### Patch Changes
+
+- 0bf1018: The boot splash crossfades straight into the shell instead of through a white page.
+- Updated dependencies [c705ff5]
+- Updated dependencies [2056529]
+- Updated dependencies [0ff84ad]
+  - @domicile-desktop/manganese-window-management@1.0.0
+  - @domicile-desktop/component-library@1.0.0
+  - @domicile-desktop/manganese-bar@1.0.0
+  - @domicile-desktop/manganese-bar-module-battery@1.0.0
+  - @domicile-desktop/manganese-bar-module-bluetooth@1.0.0
+  - @domicile-desktop/manganese-bar-module-brightness@1.0.0
+  - @domicile-desktop/manganese-bar-module-clock@1.0.0
+  - @domicile-desktop/manganese-bar-module-gmail@1.0.0
+  - @domicile-desktop/manganese-bar-module-idle-inhibitor@1.0.0
+  - @domicile-desktop/manganese-bar-module-launcher-button@1.0.0
+  - @domicile-desktop/manganese-bar-module-network@1.0.0
+  - @domicile-desktop/manganese-bar-module-notifications@1.0.0
+  - @domicile-desktop/manganese-bar-module-sharing@1.0.0
+  - @domicile-desktop/manganese-bar-module-theme-switch@1.0.0
+  - @domicile-desktop/manganese-bar-module-tray@1.0.0
+  - @domicile-desktop/manganese-bar-module-volume@1.0.0
+  - @domicile-desktop/manganese-bar-module-workspace-switcher@1.0.0
+  - @domicile-desktop/manganese-clipboard@1.0.0
+  - @domicile-desktop/manganese-host@1.0.0
+  - @domicile-desktop/manganese-launcher@1.0.0
+  - @domicile-desktop/manganese-lock@1.0.0
+  - @domicile-desktop/manganese-notifications@1.0.0
+  - @domicile-desktop/manganese-wallpaper@1.0.0
+  - @domicile-desktop/sdk@1.0.0

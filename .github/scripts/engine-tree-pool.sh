@@ -5,12 +5,13 @@
 #   .github/scripts/engine-tree-pool.sh compiles <pin>
 #   .github/scripts/engine-tree-pool.sh use  <pin>
 #   .github/scripts/engine-tree-pool.sh list
+#   .github/scripts/engine-tree-pool.sh refresh <chromium/src> <owner>
 #
 # Moving `CHROMIUM_PIN` forces a rebuild of about four hours, in both
 # directions. With several trees, pull requests on different pins each keep a
 # tree at their pin, and a run on a pin some tree already carries skips the
 # reset, apply and compile. See
-# packages/domicile-engine/docs/BUILD-MACHINE.md#tree-pool.
+# platform/core/engine/docs/BUILD-MACHINE.md#tree-pool.
 #
 # - Each tree is built at its own path (`/build/trees/tree-N`) so two runs can
 #   build at once. `gn gen` writes absolute paths, so a tree must keep its path.
@@ -25,6 +26,7 @@ set -u
 
 usage() {
   echo "usage: $(basename "$0") <pick|compiles|use|list> [pin] [owner]" >&2
+  echo "       $(basename "$0") refresh <chromium/src> <owner>" >&2
   exit 2
 }
 
@@ -271,7 +273,7 @@ case "$action" in
     #
     # The 45-minute wait comes out of the build job's budget, which must also
     # cover the compile slot's wait and a cold repin
-    # (packages/ci/tests/test-the-engine-budget-holds-both-builds.sh).
+    # (test/ci-workflows/tests/test-the-engine-budget-holds-both-builds.sh).
     WAIT="${DOMICILE_TREE_WAIT:-2700}"
     POLL="${DOMICILE_TREE_POLL:-15}"
     WAITER_STALE="${DOMICILE_TREE_WAITER_STALE:-120}"
@@ -484,6 +486,124 @@ case "$action" in
         "${slot##*/}" \
         "$(slot_pin "$slot" || true)"
     done
+    ;;
+
+  refresh)
+    # Copies the tree this run holds over a free tree at another pin, so the
+    # next run on this pin finds it built instead of rebuilding Chromium in it
+    # from scratch (4h50m on 2026-11-23, after a pin roll).
+    #
+    # - Only engine-release.yml calls it, from main and after its build passed:
+    #   a pull request's tree may be at a pin main never takes.
+    # - The copy shares blocks (`cp --reflink=always`, ZFS block cloning), so it
+    #   takes minutes and almost no space. /build has room for two trees, not
+    #   three, so without cloning it copies nothing.
+    # - Paths: compiles are relative, and `gn gen` rewrites the rest at the next
+    #   build. engine-release-build.sh refuses a build whose files still name
+    #   another tree.
+    # - It takes the other tree's lock like any run, so it never touches a tree
+    #   in use, and it holds this run's tree locked while it reads it.
+    #
+    # A failure to copy is a warning: the tree it would have replaced is still
+    # whole, and the next run rebuilds it as before.
+    from="${2:-}"
+    owner="${3:-}"
+    [ -n "$from" ] && [ -n "$owner" ] || usage
+    from="$(cd "$from" 2>/dev/null && pwd -P)" || {
+      echo "::error::refresh: no tree at ${2}" >&2; exit 1; }
+    src_slot="$(dirname "$from")"
+    pin="$(slot_pin "$src_slot")"
+    [ -n "$pin" ] || { echo "refresh: ${src_slot##*/} carries no pin, so there is nothing to copy"; exit 0; }
+    "$LOCK_SH" holds "$from" "$owner" >/dev/null 2>&1 || {
+      echo "::error::refresh: '$owner' does not hold ${src_slot##*/}, so its tree could change under the copy" >&2
+      exit 1
+    }
+    COPY="${DOMICILE_TREE_COPY:-cp -a --reflink=always}"
+
+    if [ -d "$ROOT/.domicile-tree-lock" ]; then
+      echo "refresh: a run holds the old single lock and may be in any tree, so nothing is copied"
+      exit 0
+    fi
+    # The cheapest tree to lose first, as for a pick: one with no pin, then the
+    # least recently used.
+    target=""
+    for slot in $(candidates "$pin" ""); do
+      [ "$(cd "$slot" && pwd -P)" = "$src_slot" ] && continue
+      [ "$(slot_pin "$slot")" = "$pin" ] && continue
+      if take_slot "$slot" "$owner (copying ${src_slot##*/} into it)"; then
+        target="$slot"
+        break
+      fi
+    done
+    if [ -z "$target" ]; then
+      echo "refresh: every other tree is at $pin or in use, so there is nothing to copy into"
+      exit 0
+    fi
+    copier="$owner (copying ${src_slot##*/} into it)"
+    release() { "$LOCK_SH" drop "$target/src" "$copier" >/dev/null 2>&1 || true; }
+    trap release EXIT
+
+    # Cloning or nothing: a plain copy of a 137G tree does not fit beside two.
+    probe="$src_slot/.domicile-clone-probe"
+    rm -f "$probe" "$target/.domicile-clone-probe"
+    : >"$probe"
+    if ! $COPY "$probe" "$target/.domicile-clone-probe" 2>/dev/null; then
+      rm -f "$probe" "$target/.domicile-clone-probe"
+      echo "::warning::refresh: '$COPY' cannot share blocks between ${src_slot##*/} and ${target##*/}, so ${target##*/} stays at $(slot_pin "$target") and the next run on $pin there rebuilds it"
+      exit 0
+    fi
+    rm -f "$probe" "$target/.domicile-clone-probe"
+
+    was="$(slot_pin "$target")"
+    started="$(date +%s)"
+    rm -rf "$target/src.copying"
+    if ! $COPY "$from" "$target/src.copying"; then
+      rm -rf "$target/src.copying"
+      echo "::warning::refresh: copying ${src_slot##*/} into ${target##*/} failed, so ${target##*/} stays as it was"
+      exit 0
+    fi
+    # The stamps go first, so a run that dies past here sees no pin and ranks
+    # the tree as free rather than trusting a half-swapped one.
+    rm -f "$target/.domicile-synced-pin" "$target/.domicile-series-stamp" "$target/.domicile-built"
+    mv -T "$target/src" "$target/src.old"
+    mv -T "$target/src.copying" "$target/src"
+    for stamp in .domicile-gen-pin .domicile-series-files .domicile-kept-mtimes \
+                 .domicile-series-stamp .domicile-built .domicile-synced-pin; do
+      if [ -e "$src_slot/$stamp" ]; then
+        cp -p "$src_slot/$stamp" "$target/$stamp"
+      else
+        rm -f "$target/$stamp"
+      fi
+    done
+    printf '%s %s\n' "$src_slot" "$(date -u +%FT%TZ)" >"$target/.domicile-copied-from"
+    rm -rf "$target/src.old"
+
+    # siso keys its saved file state (.siso_fs_state) by absolute path. Left
+    # naming the source tree, the copy's first build re-runs every step: 45m
+    # from ccache instead of a few minutes (probe runs 45427696036 and
+    # 45443089920 on 2026-11-24, 58,347 steps against 329). So rewrite each
+    # out directory's state to the copy's path with siso's own export and
+    # import. A failure costs only that rebuild, so it warns.
+    siso="$target/src/third_party/siso/cipd/siso"
+    for state in "$target"/src/out/*/.siso_fs_state; do
+      [ -f "$state" ] || continue
+      dir="$(dirname "$state")"
+      if [ ! -x "$siso" ]; then
+        echo "::warning::refresh: no siso at $siso, so ${dir#"$target"/src/}'s first build in ${target##*/} re-runs every step"
+        break
+      fi
+      to="$(cd "$target/src" && pwd -P)"
+      json="$dir/.domicile-fs-state.json"
+      if "$siso" fs export -C "$dir" >"$json" &&
+           sed -i -e "s|\"$from/|\"$to/|g" -e "s|\"$from\"|\"$to\"|g" "$json" &&
+           "$siso" fs import -C "$dir" <"$json"; then
+        echo "refresh: moved siso's state in ${dir#"$target"/src/} to ${target##*/}"
+      else
+        echo "::warning::refresh: could not move siso's state in ${dir#"$target"/src/} to ${target##*/}, so its first build there re-runs every step"
+      fi
+      rm -f "$json"
+    done
+    echo "refresh: copied ${src_slot##*/} into ${target##*/} in $(( $(date +%s) - started ))s; ${target##*/} was at ${was:-no pin} and is now at $pin"
     ;;
 
   *) usage ;;

@@ -12,7 +12,7 @@ Two pieces of work:
   then shader effects where they add something.
 
 Shaders make motion richer, not cheaper. Every manganese motion already runs
-on the compositor thread (`packages/animated-properties`). A shaded element
+on the compositor thread (`test/animated-properties`). A shaded element
 costs one more render pass.
 
 ## Shader primitive
@@ -39,7 +39,8 @@ const swarm = await domicile.effects.register("swarm", {
 });
 
 // Arrays a CSS function cannot carry, such as a cloth simulation's points.
-swarm.update(element, { points: new Float32Array(…) });
+// `register` resolves to a Result; `update` returns why it failed, if it did.
+swarm.unwrap().update(element, { points: new Float32Array(…) });
 ```
 
 ```css
@@ -69,8 +70,11 @@ app[data-closing] {
 - **`time` uniform**, opt in. It redraws every vsync, so a shell uses it only
   while something animates.
 - **Closed windows.** A closed window's last frame stays while its `<app>`
-  stays in the page, up to 10 s, so a close effect plays on its pixels. Today
-  it lingers a fixed 1 s (`engine_lingering.rs`).
+  stays in the page, up to 10 s, so a close effect plays on its pixels. It
+  goes as soon as no `<app>` shows it (`engine_lingering.rs`).
+- **Where a window came from.** A window lists `launchedFrom`, the `from` its
+  launch named (`launch(argv, "launcher")`), and a browser window lists its
+  `opener`, so an open motion can start there.
 - **Composes** with the built-in filter functions in one `filter` list.
 
 ### Engine
@@ -93,6 +97,50 @@ app[data-closing] {
   mesh's texture with `drawMesh`. Works on Ganesh and Graphite.
 - **Gate:** an origin trial feature for `domicile://shell/` only, as `<app>`
   is (patch 0116). Viz refuses effects from any other frame sink.
+- **As built (patch 0273, fragment effects):** the shell calls
+  `registerShaderEffect(name, init)`. The browser's `ShaderEffects`
+  service, which only a shell document can bind, hands the source to viz
+  through `HostFrameSinkManager`. That service keeps it to register again
+  after a GPU restart. Viz compiles the source and keeps it under the shell's
+  `FrameSinkId`. The aggregator attaches the program only to a pass of that
+  frame sink. `size` and `p` are in the pass's device pixels: Skia drops a
+  runtime shader under the display scale's local matrix, so viz runs the
+  effect unscaled and scales only its outset. An effect with an outset moves
+  pixels, so its animations run on the main thread. One with no outset
+  animates on the compositor. The software renderer draws no effects.
+- **As built (patch 0274, meshes, images and arrays):**
+  - A mesh effect's `SkMeshSpecification` has two attributes, `uv` (0 to 1
+    across the grid or quad) and `index` (the grid point's or the
+    instance's), and three varyings, `position`, `uv` and `data`. Viz builds
+    the vertex buffer once, at register, with two triangles per cell or
+    instance, at most 16384. Its `size` and varyings are in the pass's
+    device pixels, as a fragment effect's are.
+  - The aggregator mipmaps a pass whose quad has a mesh effect, so the pass
+    has a texture to sample and is never bypassed. `SkiaRenderer` draws the
+    quad with `drawMesh` on a layer that takes the other filters, the mask,
+    the opacity and the blend mode. The mesh draws first and the other
+    filters run over it, whatever their order in the list. A mesh effect in
+    `backdrop-filter` draws nothing.
+  - Images cross with the source, as RGBA pixels: at most 4, 2048 on a side.
+    The SDK fetches and decodes them.
+  - Arrays ride on the `SHADER` filter, after its arguments, through the
+    layer tree's effect node to viz. The route keeps an element's arrays in
+    the same commit as its filter, so an array and the argument that goes
+    with it land in one frame, and needs no new channel. `update()` stores
+    the arrays on the element and marks its effect node dirty, so Blink
+    rebuilds the filter in the next frame without a style recalc. A
+    compositor animation of the filter keeps the arrays the page committed.
+    An element's arrays hold at most 64 KiB.
+  - Under a compositor animation of the filter, Blink calls new arrays a
+    simple value and writes them straight to the cc effect node, as it does
+    opacity, keeping the node's filter values, which the animation owns
+    (patch 0284). Blink calls any other filter change under the animation
+    the animation's, and schedules no property tree update for it, so the
+    arrays would otherwise wait for an unrelated one.
+  - `outset: "screen"` is the viewport's longer side.
+  - A filter animation whose only pixel-moving filters are shader effects
+    runs on the compositor when every keyframe has the same outsets, since
+    the layer's bounds then hold.
 
 ### Key decisions
 
@@ -125,7 +173,7 @@ app[data-closing] {
   uniforms.
 - **Timing.** An effect's run time can depend on pixel values, which the page
   could time. The shell is the user's chosen desktop, so Domicile accepts it.
-  `SHELL-*` docs say so.
+  [SHELL-SHADER-EFFECTS.md](../SHELL-SHADER-EFFECTS.md#limitations) says so.
 - **A hung effect** trips the GPU watchdog. The GPU process relaunches (patch
   0074) and the engine drops the effect that hung, with an error to the shell.
 
@@ -134,6 +182,8 @@ app[data-closing] {
 From a Hyprland setup on r/unixporn (frames: project files
 `shader-effects/reference-contact-*.png`). Domicile ships none of them as is;
 a shell can build each.
+[`examples/shells/effects`](/examples/shells/effects) builds
+smoke, cloth, swarm, liquid and cube.
 
 | Effect | What it does | Built with |
 |---|---|---|
@@ -159,9 +209,21 @@ a shell can build each.
 - **From its cause.** A panel grows from its bar button, a dialog from the
   window that asked, a sent window toward its workspace in the switcher.
 - **Compositor only.** `transform`, `opacity`, `filter` and `clip-path`, as
-  `animated-properties` enforces. A sized animation becomes a transform.
+  `test-animated-properties` enforces. A sized animation becomes a transform.
 - **Reduced motion** keeps its fastest-duration override
   (`html[data-reduced-motion]`). Shader effects are off under it.
+- **Shader effects are on by default**, with a Settings switch
+  (`shell_options.effects.windows`).
+- **An effect applies only while `<html>`'s `data-shader-effects` lists it.**
+  The shell registers every effect once at start (`useShaderEffects`) and
+  lists those that compiled, while they are switched on and motion is not
+  reduced. An effect the engine reports `lost` is dropped from the list and
+  logged, not registered again: it may have hung the GPU. Its motion plays
+  without it.
+- **Effects measure in CSS pixels.** Each takes `scale` last, the device
+  pixels to a CSS pixel, and divides `p` or multiplies its lengths by it. The
+  shell sets `--device-pixel-ratio` on `<html>` from `devicePixelRatio` with
+  the list, and each motion passes `var(--device-pixel-ratio)`.
 - **Each change ships with a before and after recording** for review.
 
 ### Windows
@@ -169,8 +231,8 @@ a shell can build each.
 | Motion | Today | Refined | Shader effect |
 |---|---|---|---|
 | Open | fade, scale 0.85 → 1 | `springs.smooth` scale from the launcher or the window that opened it | none |
-| Close | fade, scale 1 → 0.85 | `springs.snappy` | dissolve |
-| Tab open / close | grow from or shrink into the tab (0.15) | spring, tab edge as a faded layer (no `box-shadow` keyframes) | none |
+| Close | fade, scale 1 → 0.85 | `springs.snappy`, fade and scale to 0.95; a tab's contents close the same way | none |
+| Tab open | grow from the tab (0.15) | spring, tab edge as a faded layer (no `box-shadow` keyframes) | none |
 | Tab switch | crossfade | short directional slide plus crossfade | ripple wipe, optional |
 | Send to workspace | fade, scale 0.6 | fly to the target in the workspace switcher | genie into the chip |
 | Workspace switch | slide one width, `emphasized` | spring, reversible mid-slide | slight motion blur along the slide |
@@ -192,13 +254,13 @@ a shell can build each.
 | Surface | Today | Refined | Shader effect |
 |---|---|---|---|
 | Bar panels (quick settings, sound, network, notifications, cast, downloads) | `Popover`: fade, scale 0.96 | grow from the bar button with `springs.snappy` | none |
-| Panel drawers (`ListRow` details) | base-ui collapsible height | scale reveal (clip-path), content fade | none |
+| Panel drawers (`ListRow` details) | base-ui collapsible height | height on springs (main thread: a clip leaves the rows below jumping), content fade | none |
 | Launcher | `ModalDialog`: fade, rise, scale 0.96 | spring from the launcher button or screen center | frosted backdrop |
 | Dialogs (`ModalDialog`, `PageModal`, page requests) | fade, rise, scale 0.96 | spring from the asking window | none |
 | Slide-overs | slide from the edge | spring | none |
 | File picker | fade, rise, scale 0.96 | spring from the asking window | none |
 | Screenshot / screencast region picker | fade | dim fades in, selection snaps with a spring | none |
-| Recording toolbar | ping ring | spring in from the top edge | none |
+| Recording toolbar | ping ring | spring in from the screen edge it sits at | none |
 | Toasts and level toasts | slide in, swipe out | spring, swipe follows velocity | none |
 | Notification drawer | rows slide out, `min-block-size` closes (main thread) | spring, closing height as a transform | none |
 | Context menus, selects, tooltips | fade | fade plus a 2px rise from the anchor | none |
@@ -213,62 +275,71 @@ Starts after the next release.
 
 Tooling:
 
-- [ ] `springs.*` easing tokens in `component-library`'s preset, generated from
+- [ ] `springs.*` easing tokens in `sdk-component-library`'s preset, generated from
       spring parameters, with a unit test of the sampled curve
-- [ ] a motion harness: manganese in Playwright, records frames of one motion,
+- [x] a motion harness: manganese in Playwright, records frames of one motion,
       fails if any animation of it runs on the main thread
-- [ ] Storybook page that plays each motion at 0.1× speed
+- [x] Storybook page that plays each motion at 0.1× speed
 
 Windows (no engine change):
 
-- [ ] open, close, tab open / close, restack on springs; tab edge as a layer
-- [ ] workspace switch and scratchpad as reversible transitions
-- [ ] send to workspace flies to its switcher chip
-- [ ] tab switch directional slide
-- [ ] picture-in-picture and drag release on springs
+- [x] open, close, tab open / close, restack on springs; tab edge as a layer
+- [x] open from the window that opened it, for a client's dialog
+      (`transientFor`)
+- [ ] open from the launcher, or a browser popup from its opener (needs the
+      engine to say what opened a window)
+- [x] workspace switch and scratchpad as reversible transitions
+- [x] send to workspace flies to its switcher chip
+- [x] tab switch directional slide
+- [x] picture-in-picture on springs
+- [x] drag release on springs
 
 Overview:
 
-- [ ] tile size as a transform
-- [ ] open / close follows pinch progress and reverses mid-gesture
+- [x] tile size as a transform
+- [x] open / close follows pinch progress and reverses mid-gesture
 
 Shell surfaces:
 
-- [ ] `Popover` and bar panels grow from their trigger
-- [ ] `ModalDialog`, `PageModal`, file picker and launcher spring from their
+- [x] `Popover` and bar panels grow from their trigger
+- [x] `ModalDialog`, `PageModal`, file picker and launcher spring from their
       origin
-- [ ] slide-overs, toasts, level toasts on springs; swipe velocity
-- [ ] notification drawer close as a transform
-- [ ] region picker and recording toolbar
-- [ ] context menus, selects, tooltips
-- [ ] lock entrance; workspace switcher highlight
+- [x] slide-overs, toasts, level toasts on springs; swipe velocity
+- [x] notification drawer close as a transform
+- [x] region picker and recording toolbar
+- [x] context menus, selects, tooltips
+- [x] lock entrance; workspace switcher highlight
 
 Shader primitive (engine):
 
-- [ ] `cc::FilterOperation` `SHADER`, mojo, `SkiaRenderer` filter, guard on
-      `crux` that reads a shaded `<app>` off a cast
-- [ ] Blink `domicile-shader()` parsing and interpolation
-- [ ] `domicile.effects.register` in the SDK, the shell-only gate, the GPU
+- [x] `cc::FilterOperation` `SHADER`, mojo, `SkiaRenderer` filter, guard on
+      `crux` that reads a shaded `<app>` off the compositor's readback
+      (`guard-shader-effect.sh`)
+- [x] Blink `domicile-shader()` parsing and interpolation
+- [x] `domicile.effects.register` in the SDK, the shell-only gate, the GPU
       hang handling
-- [ ] mesh effects: `SkMesh` grid and instances, `vertex`, `update` arrays
-- [ ] `images` inputs and `outset: "screen"`
-- [ ] a closed window's last frame stays while its `<app>` does
-- [ ] guard on `crux` for CSS 3D transforms on `<app>`
-- [ ] `examples/`: smoke, cloth, swarm, liquid and cube, as proof each
-      reference effect builds
-- [ ] docs: `SHELL-*` page with the API, costs and the timing note
+- [x] mesh effects: `SkMesh` grid and instances, `vertex`, `update` arrays
+      (`guard-shader-mesh.sh`)
+- [x] `images` inputs and `outset: "screen"` (`guard-shader-image.sh`)
+- [x] a closed window's last frame stays while its `<app>` does
+- [x] where a window came from: its launch, or the browser window that
+      opened it
+- [x] guard on `crux` for CSS 3D transforms on `<app>`
+      (`guard-app-3d-transform.sh`)
+- [x] `examples/shells/effects`: smoke, cloth, swarm, liquid and
+      cube, as proof each reference effect builds
+- [x] docs: `SHELL-SHADER-EFFECTS.md` with the API, costs and the timing note
 
 Shader effects in manganese:
 
-- [ ] dissolve on close
-- [ ] genie on send to workspace
-- [ ] wobbly drag
-- [ ] workspace switch motion blur, overview depth of field
-- [ ] Settings switch for window effects
+- [ ] genie on send to workspace (needs mesh effects)
+- [ ] wobbly drag (needs mesh effects)
+- [x] workspace switch motion blur, overview depth of field
+- [x] theme switch soft-edged wipe
+- [x] launcher frosted backdrop (`frost` on `ModalDialog`'s glass backdrop)
+- [x] Settings switch for window effects
 
 ## Open questions
 
-- **Effects on by default?** Recommend on, with a Settings switch, and off
-  under reduced motion.
 - **A `time` uniform in the first engine PR?** Recommend no. Nothing in the
   first effects needs it.

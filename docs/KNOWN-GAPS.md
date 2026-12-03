@@ -20,14 +20,22 @@ the detail, when there is one. Remove a gap when it's fixed.
 - **A chrome repaint damages the whole output.**
 - **Windows under a fullscreen window keep drawing,** so manganese can animate
   the fullscreen window back to its box.
-- **Browser window context menus have only Chrome's core items.** No page or
-  extension items.
+- **Extensions' media-key commands do nothing,** nor does an action's key when
+  the action opens the extension's side panel.
+- **An extension installed from the Chrome Web Store starts off in every
+  profile, and nothing asks where to turn it on.** Only a folder loaded in
+  Settings asks. Turn it on from the tray's menu, or with **Choose profiles**
+  on Settings' Extensions page, which marks it "Not on in any profile".
+  [EXTENSIONS.md](/docs/architecture/EXTENSIONS.md).
 - **An input method's candidate list does not show over pages or the
   shell:** they compose from it, but only native windows show its list.
   [TEXT-INPUT.md](/docs/architecture/TEXT-INPUT.md#plan).
 - **A `wl_shm` window in 10-bit or half-float stays blank after the engine
   falls back to software:** the engine shows only 8-bit frames from memory.
   [A-DESKTOP-ON-A-TTY.md](/docs/architecture/A-DESKTOP-ON-A-TTY.md#software-output).
+- **A cast of a window that stays still is blank while the engine composites
+  in software,** and a subsurface is missing until it commits again.
+  [WINDOW-COMPOSITING.md](/docs/architecture/WINDOW-COMPOSITING.md#subsurfaces).
 - **Unknown: whether viz hit testing must agree with Domicile's.**
   [ENGINE-FORK.md](/docs/architecture/ENGINE-FORK.md#open-questions).
 
@@ -52,6 +60,9 @@ the detail, when there is one. Remove a gap when it's fixed.
   the desktop's print dialog.
 - **Some extension calls are refused.**
   [EXTENSIONS.md](/docs/architecture/EXTENSIONS.md).
+- **Tab groups are not shown.** Extensions can group tabs, but the shell is
+  not told, so no window shows its group.
+  [EXTENSIONS.md](/docs/architecture/EXTENSIONS.md#tab-groups).
 - **A browser window attached while hidden is visible for a moment,** so the
   page sees `visibilitychange` twice (`WebViewGuest::AttachWindowTo`).
 - **No payments.** Chrome draws the payment sheet itself, so it is turned off
@@ -60,6 +71,9 @@ the detail, when there is one. Remove a gap when it's fixed.
 - **A page's app link can't open a `Terminal=true` app,** such as a
   terminal mail client for `mailto:`: the engine has no `DOMICILE_TERMINAL`,
   so its `domicile open` skips them (`let_the_engine_open_links`).
+- **Hiding your device's details covers pages, not workers,** nor WebGL,
+  fonts or the screen's size.
+  [AD-BLOCKING.md](/docs/architecture/AD-BLOCKING.md#device-details).
 - **Resize cost is unmeasured.**
   [ENGINE-FORK.md](/docs/architecture/ENGINE-FORK.md#embed-deadlines).
 
@@ -89,7 +103,7 @@ the detail, when there is one. Remove a gap when it's fixed.
 
 - **Engine CI is one machine.** `crux` runs one cold build at a time, and a
   build from scratch takes 4h 16m.
-  [BUILD-MACHINE.md](/packages/domicile-engine/docs/BUILD-MACHINE.md#build-cost).
+  [BUILD-MACHINE.md](/platform/core/engine/docs/BUILD-MACHINE.md#build-cost).
 - **A guard's engine once crashed in fontconfig.** A use-after-free in the
   browser process's font service (`FontDataServiceImpl::MatchFamilyName` →
   `FcConfigSubstituteWithPat` → `FcStrHashIgnoreCase`), seen once in

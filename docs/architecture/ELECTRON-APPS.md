@@ -32,7 +32,7 @@ domicile open --electron claude-desktop.desktop [-- <its Exec>]
 
 - **`domicile open --electron <entry|path> [-- <command>…]`** takes a desktop
   entry id or a path into the install
-  ([`electron_app.rs`](../../packages/domicile-launch/src/electron_app.rs)).
+  ([`electron_app.rs`](../../platform/core/launch/src/electron_app.rs)).
   The entry's program, or the command's when one is given, is followed
   through symlinks and through the paths each wrapper names until one is a
   directory holding `app.asar` or `app/`, or a program beside a `resources/`
@@ -44,22 +44,26 @@ domicile open --electron claude-desktop.desktop [-- <its Exec>]
   command names are followed.
   What the wrappers set reaches the app: when the command is a bash script,
   it runs with `BASH_ENV` naming a script that replaces `exec`. Each script
-  it execs runs the same way; the `exec` of the program execs `domicile`
-  instead, which records the command line and the environment it got and
-  exits. A compiled wrapper is followed by running its `makeCWrapper`
+  it execs runs the same way; the `exec` of the program, or of a script in
+  another shell, execs `domicile` instead, which records the command line
+  and the environment it got and exits. Such a script is the app's own
+  launcher, as VS Code's `sh` one is, and the app gets what it was given. A compiled wrapper is followed by running its `makeCWrapper`
   command as bash, which sets what the wrapper sets, adds its flags and
   execs the same way. The app gets that
   environment (`LD_PRELOAD`, `PATH`) and those arguments, less the app's own
   path a generic Electron is given, as its `process.argv`
-  ([`electron_wrapper.rs`](../../packages/domicile-launch/src/electron_wrapper.rs)).
+  ([`electron_wrapper.rs`](../../platform/core/launch/src/electron_wrapper.rs)).
   A command that is neither a bash script nor a compiled wrapper, or that never reaches the app's program
   within 10 seconds, gives its arguments alone, and the latter is logged.
+  Whatever following the wrappers started is killed after, found by the
+  launch directory in its environment, so a program that left their process
+  group never runs the app on its own Electron as well.
 - **`electron.apps`** in the desk config lists desktop entry ids. The
   compositor copies each entry into a directory first on the desk's
   `XDG_DATA_DIRS`, with every `Exec` running
   `domicile open --electron <id> -- <the original Exec>`, and without
   `DBusActivatable` and `TryExec`
-  ([`electron_entries.rs`](../../packages/domicile-host/src/electron_entries.rs)).
+  ([`electron_entries.rs`](../../platform/core/host/src/electron_entries.rs)).
   So whatever starts the entry by its id runs it on the engine: any shell's
   launcher, a `slack://` link through `domicile open` or GIO, a press on a
   notification. No shell needs to know. The copies are written at start and
@@ -74,7 +78,7 @@ domicile open --electron claude-desktop.desktop [-- <its Exec>]
 
 ### The main process: `electron-host`
 
-A bun workspace package, `packages/electron-host`, run by Bun.
+A bun workspace package, `platform/app-runtimes/electron`, run by Bun.
 
 - Mirrors the install's `resources/` into
   `$XDG_CACHE_HOME/domicile/electron/<key>/`: every `*.asar` extracted to a
@@ -82,7 +86,13 @@ A bun workspace package, `packages/electron-host`, run by Bun.
   archives' paths, sizes and times, so an update makes a new mirror.
 - Runs `package.json`'s `main` from the mirror.
 - A module hook answers `require("electron")` with the stand-in, which
-  implements Electron's main-process API over the Electron socket.
+  implements Electron's main-process API over the Electron socket, and
+  `original-fs` with Node's `fs`: the mirror is plain files.
+- `module.registerHooks`, which Bun lacks, is given to the scripts that
+  import it (found once per mirror), in the main and in utility processes. Resolve hooks run for `require`; the
+  app's imports resolve as Bun resolves them, which is logged. Load hooks
+  throw. VS Code registers one at start
+  ([`module-hooks.ts`](../../platform/app-runtimes/electron/src/module-hooks.ts)).
 - Sets `process.type`, `process.versions.electron`, `process.resourcesPath`
   and `app.getPath()` as Electron does. `userData` is the app's existing
   directory (`~/.config/Claude`), so logins and settings carry over.
@@ -99,7 +109,7 @@ A bun workspace package, `packages/electron-host`, run by Bun.
   host. Its `require("electron")` is not answered yet.
 - **Quirks table:** per-app overrides inside the package, keyed by the
   app's `package.json` name
-  ([`quirks.ts`](../../packages/electron-host/src/quirks.ts)). Today it names
+  ([`quirks.ts`](../../platform/app-runtimes/electron/src/quirks.ts)). Today it names
   the apps that need their own Electron: the phase-2 apps inspected (below),
   and ChatGPT, which refuses to start on anything but OpenAI's Electron fork,
   Owl. Node instead of Bun and an updater to skip go there when an app needs
@@ -115,7 +125,7 @@ each `electron-host` keeps open for the app's life. The desktop passes it and
 names it to apps in `DOMICILE_ELECTRON_SOCK`.
 
 - Each line is one JSON object, both ways
-  ([`electron_protocol.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_protocol.h)).
+  ([`electron_protocol.h`](../../platform/core/engine/src/components/domicile/browser/electron_protocol.h)).
   Protocol bodies travel as base64.
 - One connection is one app. Closing it closes the app's windows.
 - A request the engine needs answered (a protocol request, `sendSync`)
@@ -125,6 +135,12 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
 
 - **`new BrowserWindow()`** asks for an app window pinned to the app, as
   `open --app` does ([WEB-APPS.md](WEB-APPS.md)).
+- **`new BaseWindow()`** is a window with no page of its own: the host opens
+  it at once on `about:blank`, which is no webContents of the app's, and the
+  app fills it with views. The engine opens `about:blank` and `data:` pages
+  as its own (`IsElectronEnginePage`). `BrowserWindow` is a `BaseWindow`, so
+  `BaseWindow.getAllWindows` lists both kinds and `BrowserWindow`'s statics
+  only its own.
 - **`WebContentsView`** and **`BrowserView`** are views: pages that are part
   of a window, not windows. Claude Desktop's whole chat is one, under its
   title bar page.
@@ -152,9 +168,24 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     window's `set_views`, only once the window and the view have opened and
     only when something moved. `BrowserView` is a view placed with
     `setBrowserView` and kin; its `setAutoResize` follows the window's
-    `resized`. A view nested in a view throws, since only a window holds
-    views. `BrowserWindow.fromWebContents` finds the window holding a view's
-    page.
+    `resized`. `BrowserWindow.fromWebContents` finds the window holding a
+    view's page.
+  - **Nesting:** a `View` holds views as a window's content view does. The
+    engine only knows a window holding views, so the host flattens the tree
+    into the window's `set_views`, bottom first, each at its holders'
+    corners added up and hidden while any holder is. A plain `View` has no
+    page and only places what it holds; the shell draws its background,
+    corners and blur (`setBackgroundColor` and kin do nothing). A view isn't
+    clipped to its holder's bounds. A view can't hold itself, a view that
+    holds it, or a window's content view.
+  - **Content view:** a `BrowserWindow`'s `contentView` is a `View` for its
+    page, which the views it holds go over. `setContentView(view)` (and
+    assigning `contentView`) puts `view` in its place, at the window's size
+    and following its `resized`; a `BrowserWindow`'s own page then draws
+    under it.
+  - **`ImageView`:** its picture shows centered, at its size, as a `data:`
+    page of the engine's own in a view, which is no webContents of the
+    app's. A picture past the engine's 2 MB URL limit throws.
 - **`loadURL`, `loadFile`, title, show, focus and close** map to existing
   window requests.
   - **Title:** a window has its own title, which the desktop shows (the
@@ -162,6 +193,28 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     then `set_title {window, title}` on `setTitle` and on each page title the
     app's `page-title-updated` listeners let through. An app that prevents
     them, as Claude Desktop does, keeps its own.
+  - **Looks and input:** `flashFrame` sends `flash_frame {window, flash}`,
+    `setIgnoreMouseEvents` sends `set_ignore_mouse_events {window, ignore}`
+    (`forward` is macOS's and Windows', so Linux has none), and `setShape`
+    sends `set_shape {window, rects}`, each only when it changed and asked
+    again once the window's page opens. The engine lists them with the
+    window as `urgent`, `ignoresPointer` and `shape`
+    ([SHELL-BROWSER-WINDOWS.md](../SHELL-BROWSER-WINDOWS.md)); an empty
+    shape is the whole window again. The host stops flashing once the
+    window has the keyboard, as an urgency hint ends on Linux. Manganese draws an
+    urgent window's edge in the warning color, lets the pointer through the
+    whole window, and clips its page to the shape.
+  - **`app-command`:** the mouse's back and forward buttons pressed in a
+    window's page or any of its views' send `app_command {window,
+    command}` with `browser-backward` or `browser-forward`, which the host
+    emits on the window, as Electron does on Linux.
+  - **`getMediaSourceId`:** a window names itself `window:<number>:0`. A
+    page of the same app that passes it to `getUserMedia` as
+    `chromeMediaSourceId` (as `desktopCapturer`'s sources are) captures that
+    window's page as a tab, with no picker
+    (`WebViewGuest::NamedWindowSource`). A number that names none of the
+    app's windows, as `desktopCapturer`'s own `window:0:0` doesn't, opens
+    the desktop's picker instead.
   - **Close:** the user closing a window doesn't close it. The engine says
     `close_asked {window}`, and the host emits the window's `close` event;
     only if no listener prevents it does the host ask with `close_window`.
@@ -193,7 +246,7 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     `did-navigate`, `did-frame-navigate`, `did-navigate-in-page`,
     `did-fail-provisional-load`, `did-fail-load`, `did-frame-finish-load`
     and `frame-created`, with Electron's details and older arguments
-    ([`navigation.ts`](../../packages/electron-host/src/electron/navigation.ts)).
+    ([`navigation.ts`](../../platform/app-runtimes/electron/src/electron/navigation.ts)).
     A main-frame `did-fail-load` rejects the `loadURL` under way with
     Electron's error. `mainFrame` takes the engine's ids; another frame is a
     `SubFrame` that names itself and its address and throws on scripts and
@@ -218,7 +271,11 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     `centerSelection` send `edit {window, command}`, which the engine does
     at the page's focus (`ElectronPage::Edit`); `replace` and
     `replaceMisspelling` send `replace {window, text, misspelling}`. The
-    Edit menu's roles call them on the window clicked. `findInPage` numbers
+    Edit menu's roles call them on the window clicked. One chosen from a
+    menu the shell draws comes while that menu has focus, when the page has
+    no focused frame, so the engine does each at the page's last focused
+    frame (`ElectronPage::EditedFrame`), which its `FrameEditorAgent` edits
+    whatever has focus (`guard-electron-spellcheck.sh`). `findInPage` numbers
     each search from 1 and sends `find_in_page {window, request, text,
     forward, find_next, match_case}`; the engine answers a search once, when
     Chromium's last reply for it comes, with `found_in_page {window,
@@ -254,7 +311,7 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     `fullscreenable: false`. Manganese fills the screen with a window whose
     app asks for fullscreen, as for a fullscreen page, and reports it; its
     windows tile, so none is maximized or minimized
-    (`browser/useAppWindowState.ts`).
+    (`manganese-browser/useAppWindowState.ts`).
   - **Icon:** an Electron window is listed with its app's desktop id
     (`appId`), and Manganese draws the app's icon from its desktop entry for
     it, in its title bar and in the screenshot and screen cast pickers, over
@@ -284,9 +341,9 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
     Content has started its first navigation by then, so its preload and
     its session's user agent apply from its next document.
 - **What a page reports** reaches its `webContents`
-  ([`electron_page_reports.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_page_reports.h),
+  ([`electron_page_reports.h`](../../platform/core/engine/src/components/domicile/browser/electron_page_reports.h),
   `ElectronPageEvents` in
-  [`domicile_electron_page_events.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_page_events.h),
+  [`domicile_electron_page_events.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_page_events.h),
   `page-events.ts` in the host):
   - `console-message`, `preload-error`, `media-started-playing`,
     `media-paused`, `audio-state-changed` (and `isCurrentlyAudible`),
@@ -317,8 +374,8 @@ names it to apps in `DOMICILE_ELECTRON_SOCK`.
 The host carries out the webContents members that act on the page with
 `page_call {window, call, method, ...}`, numbered by the app and answered
 `page_result {window, call, result | error}`
-([`electron_page_call.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_page_call.h),
-[`page-control.ts`](../../packages/electron-host/src/electron/page-control.ts)).
+([`electron_page_call.h`](../../platform/core/engine/src/components/domicile/browser/electron_page_call.h),
+[`page-control.ts`](../../platform/app-runtimes/electron/src/electron/page-control.ts)).
 
 | Electron | `method` |
 |---|---|
@@ -328,13 +385,29 @@ The host carries out the webContents members that act on the page with
 | `copyImageAt`, `copyVideoFrameAt`, `adjustSelection` | `copy_image_at`, `copy_video_frame_at`, `adjust_selection` |
 | `caretBrowsingEnabled`, `setWebRTCIPHandlingPolicy` | `set_caret_browsing`, `set_webrtc_ip_policy` (renderer prefs) |
 | `win.setEnabled`, a modal's parent | `set_ignore_input` |
+| `saveVideoFrameAs` (webContents and webFrameMain) | `save_video_frame_at`: the frame goes to the app's `will-download` |
+| `setImageAnimationPolicy`, `setWebRTCUDPPortRange` | `set_image_animation_policy` (web prefs), `set_webrtc_udp_port_range` (renderer prefs) |
+| `forcefullyCrashRenderer`, `getPrintersAsync` | `crash_renderer`, `printers` (CUPS) |
 | `capturePage`, `printToPDF`, `enableDeviceEmulation`, `beginFrameSubscription`, the session's `enableNetworkEmulation` | `devtools`: `Page.captureScreenshot` (with `Page.getLayoutMetrics` for a rect), `Page.printToPDF`, `Emulation.setDeviceMetricsOverride`, `Page.startScreencast`, `Network.emulateNetworkConditions` |
+| `stop`, `insertText`, `scrollToTop`, `scrollToBottom` | `devtools`: `Page.stopLoading`, `Input.insertText`, `Runtime.evaluate` in an isolated world of the host's |
+| `takeHeapSnapshot`, `savePage` as MHTML, `webFrameMain.collectJavaScriptCallStack` | `devtools`: `HeapProfiler.takeHeapSnapshot`, `Page.captureSnapshot`, `Debugger.pause` ([`page-saves.ts`](../../platform/app-runtimes/electron/src/electron/page-saves.ts)) |
+| `webContents.debugger` | `debugger_attach`, `debugger_detach`, and `devtools` with `debugger` ([`debugger.ts`](../../platform/app-runtimes/electron/src/electron/debugger.ts)) |
 
-- **DevTools:** each page has one DevTools client, untrusted and with no
-  local files, attached at its first `devtools` call and kept while the page
-  lives, as an emulation or a screencast lasts only while its client does.
-  It takes only the methods in the table, and its events come as
-  `devtools_event {window, method, params}`.
+- **DevTools:** each page has two DevTools clients. The host members' is
+  attached at its first `devtools` call and kept while the page lives, as an
+  emulation or a screencast lasts only while its client does.
+  `webContents.debugger`'s is attached and detached by the app, so its
+  domains and the host's don't meet. Both are untrusted, with no local
+  files, and follow the page only to a URL that isn't Chrome's, DevTools' or
+  the shell's (`ElectronDevToolsMayAttachTo`), so a method takes the page
+  nowhere `loadURL` couldn't. A method may name a target the client attached
+  to by `session_id`. Events come as
+  `devtools_event {window, method, params, debugger?, session_id?}`, and the
+  debugger's client going with its page as `debugger_detached {window,
+  reason}`.
+  A client on the engine's debugging port that auto-attaches to new pages,
+  as CDP tools do, is attached to each window's page as it opens, and the
+  page loads on (`guard-electron-debugged.sh`).
 - **Settings** (caret browsing, the WebRTC policy, ignoring input) set
   before the page opens wait for it; the other calls reject. The engine
   puts caret browsing and the WebRTC policy back before each document, over
@@ -342,9 +415,17 @@ The host carries out the webContents members that act on the page with
   changes while a document shows can reset them until the next one.
 - **Captures** of a page that doesn't show (a hidden window, or a view no
   showing window holds) are empty, as such a page draws no frame.
+- **Offscreen:** a window with `webPreferences.offscreen` is
+  [unsupported](#unsupported-apps), as the engine draws a page only while the
+  shell shows it. Every page is on screen, so `isOffscreen`, `isPainting`
+  and the frame rate answer as Electron's do for one that is.
 - **Not yet:** `print` (Chrome says nothing when its dialog is done),
-  `savePage` (a download), `clone`, and `getMediaSourceId`, which no
-  capture source in the engine answers to.
+  `savePage` as HTML (a download), `clone`, `startDrag`, `opener` (the engine
+  doesn't say which new windows keep theirs), the synchronous
+  `isBeingCaptured`, `getAllSharedWorkers` and DevTools target ids, which
+  the engine doesn't report to the host, and `webContents.getMediaSourceId`,
+  which names a page rather than its window (`win.getMediaSourceId` does
+  work: see "Windows").
 
 ### Preload and IPC
 
@@ -352,7 +433,9 @@ The host carries out the webContents members that act on the page with
   before the page's own scripts, with a sandboxed Electron page's `electron`
   module bound in: `contextBridge`, `ipcRenderer`, `webFrame` (the main
   frame, its own `top`, with `frameToken`, `insertCSS`, `insertText`, the
-  zoom and pinch zoom's limits), `crashReporter`, and `webUtils` and `nativeImage`, whose calls
+  zoom and pinch zoom's limits; a zoom the app sets is kept, not applied,
+  as the shell zooms pages, which VS Code's preload does before anything
+  else), `crashReporter`, and `webUtils` and `nativeImage`, whose calls
   say they don't work yet. Its `process` has `isMainFrame`, `contextId`, and
   `versions.electron` and `resourcesPath` from the app's `hello`; Electron's
   own calls on it, such as `getCPUUsage`, say they don't work yet. Its
@@ -368,7 +451,7 @@ The host carries out the webContents members that act on the page with
   The host sends the preload's source with `open_window`; the browser hands
   it to the window's main frame before each navigation commits, and the
   renderer runs it at document start, ahead of extensions' content scripts
-  ([`electron_preload.h`](../../packages/domicile-engine/src/components/domicile/renderer/electron_preload.h)).
+  ([`electron_preload.h`](../../platform/core/engine/src/components/domicile/renderer/electron_preload.h)).
 - **Node in the page:** a window that isn't sandboxed (`sandbox: false`, or
   `nodeIntegration` without `sandbox: true`, as Electron decides) has Node.js
   in its page instead. The host sends `node` with `open_window` in place of
@@ -377,13 +460,13 @@ The host carries out the webContents members that act on the page with
   which renderer the page's navigation goes to before it starts
   (`ContentBrowserClient::MainFrameNavigatesInto`, patch 0236) and starts it
   unsandboxed and outside the zygote, for that page alone, as Electron does
-  ([`domicile_electron_page.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_page.h)).
+  ([`domicile_electron_page.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_page.h)).
   There the renderer starts Electron's Node on its own V8, a Node environment
   in the preload's world (the page's own without context isolation), with
   libuv's loop run in turns off the renderer's, and loads the preload with
   Node's `require`, `require("electron")` giving the same `contextBridge` and
   `ipcRenderer`
-  ([`electron_node.h`](../../packages/domicile-engine/src/components/domicile/renderer/electron_node.h)).
+  ([`electron_node.h`](../../platform/core/engine/src/components/domicile/renderer/electron_node.h)).
   With `nodeIntegration` and no context isolation the page gets `require`,
   `module`, `__filename` and `__dirname`; without either, Node's globals
   leave the page's world once the preload ran. A preload's `require` of a
@@ -392,12 +475,17 @@ The host carries out the webContents members that act on the page with
 - **`contextBridge.exposeInMainWorld`** copies the API into the page:
   objects, arrays, dates, errors and bytes are copied, functions and promises
   are wrapped so they run and settle in their own world
-  ([`context_bridge.h`](../../packages/domicile-engine/src/components/domicile/renderer/context_bridge.h)).
+  ([`context_bridge.h`](../../platform/core/engine/src/components/domicile/renderer/context_bridge.h)).
 - **IPC** runs page ─▶ engine ─▶ Electron socket ─▶ host and back: `send`,
   `invoke`/`handle`, `postMessage` with ports, and `sendSync`. `sendSync`
   blocks only the calling page, on a sync Mojo call that the browser process
   answers when the host replies. Arguments travel as JSON, not structured
-  clones, so a `Map` or bytes do not survive the trip.
+  clones, so a `Map` does not survive the trip. Bytes do: an `ArrayBuffer`,
+  a typed array or a `Buffer` goes as an object of one key,
+  `$domicileBytes`, holding them in base64, and arrives as a `Buffer` in
+  the app and a `Uint8Array` in the page, as Electron gives them. VS Code's
+  IPC is nothing but bytes
+  ([`wire-values.ts`](../../platform/app-runtimes/electron/src/electron/wire-values.ts)).
 - **Message ports:** each port the main process holds an end of is a relay.
   The preload's world keeps the page-side end of a pipe and forwards what
   arrives on it over the socket as `port_message`; the host's `port_post`
@@ -414,9 +502,11 @@ The host carries out the webContents members that act on the page with
 - **`protocol.handle`** (and the older `register*Protocol`) sends a session's
   requests for a scheme to the app: `handle_protocol` names the session and
   scheme, the engine sends each request as `protocol_request`, and the app
-  answers with a whole body, a file the engine reads, or a stream of pieces
-  ([`electron_app.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_app.h),
-  [`domicile_electron_loader.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_loader.h)).
+  answers with a whole body, a file the engine reads (typed from its name
+  when the app gives no `Content-Type`, as a module script needs one), or a
+  stream of pieces
+  ([`electron_app.h`](../../platform/core/engine/src/components/domicile/browser/electron_app.h),
+  [`domicile_electron_loader.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_loader.h)).
   A window opens a URL in a scheme its session handles; content keeps other
   schemes out of guests.
 - **`loadFile`** is a `file:` URL that the host's own `file:` handler serves,
@@ -439,23 +529,23 @@ The host carries out the webContents members that act on the page with
   it to `$XDG_STATE_HOME/domicile/electron-schemes.json` (each app's package
   name, then its schemes and privileges) and exits 3, so the app runs on its
   own Electron this time
-  ([`schemes.ts`](../../packages/electron-host/src/electron/schemes.ts)).
+  ([`schemes.ts`](../../platform/app-runtimes/electron/src/electron/schemes.ts)).
   At each engine start the supervisor passes every kept scheme as
   `--domicile-electron-schemes=app:standard,secure;…`, with Electron's names
   for the privileges, two apps' copies of a scheme getting what either asked
-  for ([`electron_schemes.rs`](../../packages/domicile-launch/src/electron_schemes.rs)).
+  for ([`electron_schemes.rs`](../../platform/core/launch/src/electron_schemes.rs)).
   The browser hands the switch to every child process. `standard`,
   `secure`, `bypassCSP`, `corsEnabled` and `supportFetchAPI` are granted;
   `stream`, `codeCache` and `allowServiceWorkers` are not yet, and don't
   hold an app back. A scheme the engine keeps for itself is refused without
-  being kept ([`electron_schemes.h`](../../packages/domicile-engine/src/components/domicile/common/electron_schemes.h)).
+  being kept ([`electron_schemes.h`](../../platform/core/engine/src/components/domicile/common/electron_schemes.h)).
   Local Network Access classes a page in one as loopback, as it does the
   shell: the app is installed on this machine, not a site. Left public, every
   request into the LAN or a VPN (Element's homeserver) asked a permission no
   one answers (patch 0238).
   An app's first run with a new scheme falls back. Known apps' schemes, as
   their own runs recorded them, register from the first start (`KNOWN` in
-  `packages/domicile-launch/src/electron_schemes.rs`) to spare them that.
+  `platform/core/launch/src/electron_schemes.rs`) to spare them that.
 - **Not yet:** a handler's redirect (the load fails loudly), a request body
   that is a file or a stream, and requests from an Electron page's workers,
   which go to the network.
@@ -468,7 +558,7 @@ The host carries out the webContents members that act on the page with
   headers. The request waits for each of those three
   (`web_request_answer`). `onSendHeaders`, `onResponseStarted`,
   `onBeforeRedirect`, `onCompleted` and `onErrorOccurred` only tell the app
-  ([`domicile_electron_web_request.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_web_request.h)).
+  ([`domicile_electron_web_request.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_web_request.h)).
   An answer that changes what its event cannot, or an app that goes while a
   request waits, cancels the request. Not yet: the headers the network
   service adds (cookies among them) are not in `requestHeaders`, a
@@ -482,7 +572,7 @@ The host carries out the webContents members that act on the page with
   cookie a request to its `url` could carry, HTTP-only and cross-site ones
   included, as Electron does. A session's user agent reaches its open
   windows from their next navigation and its new windows before their first
-  ([`domicile_electron_storage.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_storage.h)).
+  ([`domicile_electron_storage.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_storage.h)).
   The first `cookies.on('changed')` listener sends `cookies_watch`; from
   then on each change to the session's cookies comes back as
   `cookie_changed`, with Electron's `cause` and `removed`. Slack waits on it
@@ -504,7 +594,7 @@ The host carries out the webContents members that act on the page with
   no name for (several downloads at once) still asks the shell, as every
   request does in a session with no handler, where Electron would grant it.
   An app that goes while a request waits denies it
-  ([`domicile_permissions.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_permissions.h)).
+  ([`domicile_permissions.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_permissions.h)).
   Not yet: `setPermissionCheckHandler`, which Electron calls synchronously;
   checks answer from what Chrome kept.
 - **Downloads** go where the session's `will-download` says. The engine
@@ -519,7 +609,7 @@ The host carries out the webContents members that act on the page with
   as `updated` and, once done, `done`; `pause`, `resume` and `cancel` go back
   as `download_control`. An app that goes first cancels the downloads it
   never answered
-  ([`electron_downloads.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_downloads.h),
+  ([`electron_downloads.h`](../../platform/core/engine/src/components/domicile/browser/electron_downloads.h),
   `src/electron/downloads.ts`). Not yet: `session.downloadURL`,
   `webContents.downloadURL`, `setDownloadPath`, `createInterruptedDownload`.
 - **Sign-ins and certificates**: a page's HTTP or proxy sign-in asks its
@@ -534,8 +624,8 @@ The host carries out the webContents members that act on the page with
   takes the first, and none offered goes on with none at once). Each ask is
   numbered per app, and an app that goes cancels its sign-ins, refuses its
   certificates and chooses no certificate
-  ([`electron_sign_ins.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_sign_ins.h),
-  [`domicile_electron_certificates.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_certificates.h)).
+  ([`electron_sign_ins.h`](../../platform/core/engine/src/components/domicile/browser/electron_sign_ins.h),
+  [`domicile_electron_certificates.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_certificates.h)).
   A `ClientRequest`'s `login` is the host's own: a 401 its listeners answer
   is sent again with Basic credentials.
 - **The session's network and storage** (more session calls):
@@ -546,15 +636,18 @@ The host carries out the webContents members that act on the page with
   `storagePath` answer at once (`null` in memory). The first use of
   `session.serviceWorkers` sends `service_workers_watch`, answered by the
   workers running then; from then on each start, stop, registration and
-  console message comes back as `service_worker`
-  ([`electron_network_calls.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_network_calls.h),
-  [`domicile_electron_network.h`](../../packages/domicile-engine/src/chrome/browser/domicile/domicile_electron_network.h)).
+  console message comes back as `service_worker_running_status`,
+  `service_worker_registration_completed` or
+  `service_worker_console_message`
+  ([`electron_network_calls.h`](../../platform/core/engine/src/components/domicile/browser/electron_network_calls.h),
+  [`domicile_electron_network.h`](../../platform/core/engine/src/chrome/browser/domicile/domicile_electron_network.h)).
   A session's own preloads (`registerPreloadScript` with type `frame`, and
   `setPreloads`) run before the window's in a sandboxed page, each in turn,
   one's error thrown apart so the next still runs; a Node page refuses
   them for now. `setCodeCachePath` is `set_code_cache_path`: the partition
-  keeps the code V8 compiles from then on in the app's directory
-  ([`domicile_code_cache.h`](../../packages/domicile-engine/src/content/public/browser/domicile_code_cache.h)).
+  keeps the code V8 compiles from then on in the app's directory, its
+  started cache moved on the code cache thread (patch 0290)
+  ([`domicile_code_cache.h`](../../platform/core/engine/src/content/public/browser/domicile_code_cache.h)).
 - **Session events**: a page's resource hint (`<link rel=preconnect>`)
   comes as `preconnect {session, url, allow_credentials}`, its session's
   `preconnect`. Each dictionary the engine checks spelling with comes as
@@ -563,7 +656,7 @@ The host carries out the webContents members that act on the page with
   shell's profile, so every session fires it, from `ready` on. The
   dictionaries ship beside the engine, so no `spellcheck-dictionary-download-*`
   comes. `gpu_info_update` is app's `gpu-info-update`
-  ([`electron_session_events.h`](../../packages/domicile-engine/src/components/domicile/browser/electron_session_events.h)).
+  ([`electron_session_events.h`](../../platform/core/engine/src/components/domicile/browser/electron_session_events.h)).
 - **Network emulation**: `enableNetworkEmulation` is
   `Network.emulateNetworkConditions` on the DevTools client of each of the
   session's pages ([Page calls](#page-calls)), and of each it opens later
@@ -638,7 +731,8 @@ waits on every one. Only a window shows a message box; a view's is refused.
 
 An app the engine can't run yet falls back to its own Electron. When a
 sandboxed window asks for `contextIsolation: false`, whose preload would run
-in the page's own world without Node, `electron-host` exits with status 3,
+in the page's own world without Node, or any window asks for
+`webPreferences.offscreen`, `electron-host` exits with status 3,
 whatever the app catches; a window with Node in its page runs on the engine
 (see [Preload and IPC](#preload-and-ipc)). `domicile open --electron` then
 shows a notification naming the app and runs its own command: the one given
@@ -674,6 +768,11 @@ At start the host fills what it lacks from the surface
   object may still set it.
 - A name Electron itself doesn't have logs once ("doesn't have on Linux"):
   the surface is stale or the app is probing.
+- On an object the app gets (a window, a `webContents`, a session), a read of
+  a member the typings don't list logs once as a warning, naming the
+  object's class. Electron has members its typings don't, and apps call them:
+  Slack calls `webContents.getLastWebPreferences()`. Names starting with `_`
+  aren't logged.
 
 `src/__integration__/coverage.json` lists every gap left: each name an app
 would be handed back for ("missing"), find `undefined` for ("absent"), or
@@ -838,9 +937,9 @@ Inspected 2026-11-13: every `.node` file's imports and every window's
 - [x] `electron.apps`: every start of a listed entry goes through `domicile open --electron`
 - [x] an app's own schemes kept for the next engine start
 - [x] the quirks table: known phase-2 apps go straight to their own Electron
-- [x] known apps' schemes (Element, Claude, Slack, ChatGPT, from their own runs) register from the first engine start (`KNOWN` in `packages/domicile-launch/src/electron_schemes.rs`)
-- [x] VM test with a fixture app, and memory against the same app on its own Electron (`electron-app-on-a-tty` in `flake.nix`)
-- [x] every Electron API an app can call: what the host lacks hands the app back with a reason, never a `TypeError` (`electron-apps-start-on-a-tty` in `flake.nix`)
+- [x] known apps' schemes (Element, Claude, Slack, ChatGPT, from their own runs) register from the first engine start (`KNOWN` in `platform/core/launch/src/electron_schemes.rs`)
+- [x] VM test with a fixture app, and memory against the same app on its own Electron (`electron-app-on-a-tty` in `platform/app-runtimes/electron/tests/vm/`)
+- [x] every Electron API an app can call: what the host lacks hands the app back with a reason, never a `TypeError` (`electron-apps-start-on-a-tty` in `platform/app-runtimes/electron/tests/vm/`)
 - [x] engine: a window's own title (`set_title`), hidden windows (`set_hidden`), and the user's close asking the app (`close_asked`); `ipcRenderer` is an EventEmitter (`emit` reaches the preload's own listeners, which Element's preload relies on)
 - [x] `electron-host`: `setTitle`, `hide`, `show`, `showInactive`, `show: false`, and the `close` event for the user's close
 - [x] engine, Manganese and `electron-host`: window state (`set_window_state`, `window_state`): `maximize`, `minimize`, `restore`, `setFullScreen` and the `is*` calls and events, from what the shell makes the window (`guard-electron-window-state.sh`)
@@ -854,6 +953,7 @@ Inspected 2026-11-13: every `.node` file's imports and every window's
 - [x] engine: the Edit menu's commands and `replace` at the page's focus (`edit`, `replace`), and find in page (`find_in_page`, `found_in_page`, `stop_find_in_page`), with the Edit menu's roles (`guard-electron-socket.sh`)
 - [x] engine: a page's context menus reach its app as `context-menu` (`context_menu`), and the shell draws none for it
 - [x] engine and `electron-host`: a page's console, preload errors, hangs, fullscreen, media, sound, icons, link, zoom, theme color, cursor and sizes reach its `webContents`; `before-input-event` and `before-mouse-event` hold input for the app, `input-event` and `sendInputEvent`; a page's own mute, user agent and menu shortcuts (`electron_page_reports.h`, patch 0267)
+- [x] engine, Manganese and `electron-host`: `BaseWindow`, `View` trees, `ImageView` and `setContentView`; `flashFrame`, `setIgnoreMouseEvents` and `setShape` (`flash_frame`, `set_ignore_mouse_events`, `set_shape`), listed with the window; `app-command` from the mouse's back and forward buttons (`app_command`); and `win.getMediaSourceId` for `getUserMedia`
 - [ ] engine: a message box before any window has a page, which Element shows when there's no keyring and hands itself back on
 - [ ] phase 2, engine: Electron's Node built into the engine, and the engine run as Node
 - [x] phase 2, engine: Node in the pages of windows that ask for it (`guard-electron-node.sh`)

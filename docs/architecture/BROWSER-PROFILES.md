@@ -45,6 +45,27 @@ every page and keep one state (one Bitwarden login).
   extension switches to it. Unset leaves the switches to the user: each
   starts on, or off in a private profile. `private` keeps nothing past the
   profile's last page.
+- **`protections`**: what the profile keeps from sites, each on unless set
+  `false`: `block_third_party_cookies` (the profile's cookie controls mode),
+  `global_privacy_control` (`Sec-GPC` and `navigator.globalPrivacyControl`)
+  `hide_local_ip_address` (WebRTC's `default_public_interface_only`
+  policy), `remove_tracking_from_links` (`LinkTrackingThrottle`, see
+  [Links](AD-BLOCKING.md#links)) and `hide_device_details` (canvas, audio and
+  processor count farbled, see [Device details](AD-BLOCKING.md#device-details))
+  and `hide_cookie_banners` (the cookie banner lists, see
+  [Cookie banners](AD-BLOCKING.md#cookie-banners)) and `block_popups`
+  (windows opened without a click and the lists' popup rules, see
+  [Popups](AD-BLOCKING.md#popups)). The engine sets them as the profile's prefs when the profiles
+  arrive, and on a private profile's off-the-record one as it is made
+  (`protection_settings.cc`). `block_ads_and_trackers` is `standard`,
+  `strict` or `off`, unset `standard` or `strict` in a private profile: see
+  [Ad and tracker blocking](AD-BLOCKING.md).
+- **`block_lists`**, **`block_rules`**, **`cookie_banner_lists`**,
+  **`scriptlet_resources`** and **`block_in_electron_apps`**: the filter
+  lists every profile that blocks ads uses, the user's own rules on top, the
+  lists cookie banners are hidden with, the scriptlets the lists run, and
+  whether Electron apps' pages are blocked in too. See
+  [Ad and tracker blocking](AD-BLOCKING.md#the-config).
 - **`order`**: the order the compositor sends the profiles in, and so the
   order the shell and Settings list them in: these ids, then the rest by id.
   Each id must be a profile, once.
@@ -82,9 +103,10 @@ every page and keep one state (one Bitwarden login).
 - **Extensions** are installed into every profile and switched on or off in
   each, so one switched off keeps its data. That is the config's, and every
   one the user installs in any profile: from the Web Store page in a profile's
-  window, or the Settings app's "load unpacked". The others install it from
-  the Web Store, or from its directory. One the user uninstalls leaves every
-  profile. A profile whose config names its `extensions` has the config's
+  window, the Settings app's "load unpacked", or `domicile load-extension`.
+  The others install it from the Web Store, or from its directory, and an
+  unpacked one loaded again reloads in each. One the user uninstalls leaves
+  every profile. A profile whose config names its `extensions` has the config's
   switches set and locked; any other extension starts at its default the
   first time it is installed there and the user switches it from then on,
   which Chrome keeps. `extensions.settings` applies in every profile.

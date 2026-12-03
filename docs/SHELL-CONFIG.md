@@ -53,7 +53,7 @@ export const Shell = runManganese();
 ```
 
 - Styling custom manganese bar items:
-  [CUSTOM-BAR-ITEMS.md](/packages/shell-manganese/docs/CUSTOM-BAR-ITEMS.md).
+  [CUSTOM-BAR-ITEMS.md](/shells/manganese/shell/docs/CUSTOM-BAR-ITEMS.md).
 - `@domicile-desktop/*` and React resolve to the running Domicile's copies,
   whatever `package.json` says. Building it:
   [SHELL-PACKAGING.md](SHELL-PACKAGING.md#distributing).
@@ -70,7 +70,7 @@ export const Shell = runManganese();
   is built from the commit these docs are, so it matches them. The SDK's copy
   matches the SDK version you installed.
 - Both are generated from `domicile-config`'s Rust types; see the SDK's
-  [Generated types](/packages/chrome-sdk/README.md#generated-types).
+  [Generated types](/platform/sdk/core/README.md#generated-types).
 
 ## Home-manager
 
@@ -136,7 +136,7 @@ An edit applies to the running desktop, and windows stay open:
 | `input.pointers` | Tablets, touchscreens and absolute mice rebound |
 | `output.max_scale` | Re-advertised to clients |
 | `output.displays`, `output.profiles` | Displays rearranged |
-| `idle.blank_after_seconds`, `idle.lock_after_seconds` | Idle timer restarts. Dark screens relight |
+| `idle.blank_after_seconds`, `idle.lock_after_seconds`, `idle.ignore_pointer_motion` | Idle timer restarts. Dark screens relight |
 | `theme.mode` | Shell and windows repaint |
 | `theme.accent_color`, `contrast`, `reduced_motion` | Shell and windows that read the settings portal follow |
 | `theme.cursor_theme`, `cursor_size` | The pointer on a tty is redrawn; windows that read the settings portal follow |
@@ -384,6 +384,11 @@ on. `idle.lock_after_seconds` is how long before it locks.
   may be shorter or longer than `blank_after_seconds`. Unset means no lock on
   idle; the desktop still locks when the shell asks and before the machine
   sleeps ([Locking](SHELL-IDLE-AND-LOCK.md#locking)). `0` is an error.
+- `idle.ignore_pointer_motion` ignores pointer motion, for both timeouts, the
+  shell's idle watches, the idle time apps read, and lighting dark screens.
+  Keys, touch screens, clicks, scrolling, unlock attempts and
+  `domicile wake-displays` still count. Defaults to `false`
+  ([IDLE.md](IDLE.md#ignoring-pointer-motion)).
 - Apps can block blanking and locking (for example, during a video) with
   `zwp_idle_inhibit_manager_v1`. This involves only the app and the
   compositor.
@@ -453,7 +458,8 @@ Applications read the rest through the settings portal
 - Install the theme so it is under a data directory's `icons`, such as
   `~/.local/share/icons`.
 - Shells read it with `watchIconTheme` from `@domicile-desktop/sdk/icon-theme`
-  and look icons up with `@domicile-desktop/system-apps/app-icons`.
+  and look icons up in it with `domicile.apps.icons`, or
+  `@domicile-desktop/system-apps/app-icons` over it.
 - Portal dialogs draw applications in it: `describeApps` reads it each time
   a dialog's applications change.
 

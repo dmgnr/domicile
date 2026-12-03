@@ -23,7 +23,7 @@ Related docs:
   platforms and dmabuf import).
 - [DOMICILE-SCHEME.md](DOMICILE-SCHEME.md): how the shell page is served and
   reaches the compositor.
-- [`packages/domicile-engine/docs/BUILDING-CHROMIUM.md`](/packages/domicile-engine/docs/BUILDING-CHROMIUM.md):
+- [`platform/core/engine/docs/BUILDING-CHROMIUM.md`](/platform/core/engine/docs/BUILDING-CHROMIUM.md):
   checking out and building the engine.
 
 ## Problem
@@ -129,7 +129,7 @@ lists two undocumented transport constraints.
   `guard-two-windows.html` use it.
 - A fork element must override `Node::GetElementType`. Without it, casts to
   the element return null and `<app>` never embeds.
-  `packages/domicile-engine/tests/test-fork-elements-know-their-type.sh` checks this.
+  `platform/core/engine/tests/test-fork-elements-know-their-type.sh` checks this.
 
 Two mojo interfaces carry the ids:
 
@@ -171,6 +171,9 @@ two frame sinks, so the page needs a new token for it.
 - The engine listens on the broker socket again when the producer
   disconnects (`FrameSinkBroker::SetProducerGoneCallback`), since an
   invitation is accepted once.
+- The producer's end of the broker socket is close-on-exec
+  (`broker_socket.cc`). A child the compositor starts would otherwise hold it,
+  and the engine would never see the compositor go.
 - The page's control channel dials the new compositor
   (`control_channel.cc`). Before it does, the page hears every window of the
   old one close and every open system call end with `compositor_gone`. Then
@@ -220,7 +223,7 @@ on other Wayland compositors.
   latest frame shows at its own size until the page draws at the new box.
 - **Cost:** a client slower than the deadline slows the whole desktop during a
   resize without `resizing`. Past the deadline, viz shows the window's last frame stretched.
-- `packages/domicile-engine/tests/test-a-resized-window-holds-the-shell-until-it-draws.sh` checks
+- `platform/core/engine/tests/test-a-resized-window-holds-the-shell-until-it-draws.sh` checks
   this.
 
 ## The C ABI
@@ -272,12 +275,14 @@ Callbacks (engine → compositor):
 |---|---|
 | `released(surface, buffer)` | `wl_buffer.release` |
 | `imported(surface, request, buffer)` | none: the answer to `domicile_surface_import_async`; zero is a refusal |
+| `showing(surface, showing)` | none: whether an `<app>` in the page shows the surface. A closed window's last frame stays until none does, up to 10 s. An older engine never calls it, and the frame stays the 10 s |
 | `configure(surface, width, height)`, `configure_at(…, scale)`, `configure_box(…, box)`, `configure_zoomed(…, zoom, box)` | `xdg_toplevel.configure` |
 | `ramped_displays(displays, count)` | `wl_output`. Primary first, never empty. Each display with its connector and gamma ramp size. `connected_displays` is the form without ramp sizes and `displays` the form without connectors, each called when the ones before it are unset. |
 | `copied_items(clipboard, items, count)` | `wl_data_device.set_selection` for a copy made in a page: its text and its image. `copied(clipboard, text, length)` is the text-only form, called when `copied_items` is unset. |
 | `captured(capture, frame, record)`, `capture_ended(capture)` | none: a monitor's frame for a screen cast, and the browser ending the capture |
 | `frame_done(surface, frame)` | `wl_surface.frame`'s `done`: viz acked the frame |
 | `presented(surface, frame, time_ns, refresh_ns, flags)` | `wp_presentation_feedback`: from the frame's `FrameTimingDetails`, or discarded |
+| `presented_timed(surface, frame, time_ns, refresh_ns, flags, draw_start_ns, swap_end_ns)` | Called instead of `presented` when set: adds when viz started the draw that drew the frame and when its swap ended, for `guard-latency.sh`. An older engine ignores it |
 | `disconnected()` | none: the browser went away, so the next page's `hello` is a new engine ([THE-DOMICILE-BINARY.md](THE-DOMICILE-BINARY.md#crashes-are-recovered)) |
 | `compositing(in_memory)` | none: the browser composites in memory, or on the GPU. Sent once known and on every change ([Software output](A-DESKTOP-ON-A-TTY.md#software-output)) |
 | `browser_windows(windows, count)` | `ext_foreign_toplevel_list_v1.toplevel`: the browser's windows, each a `DomicileBrowserWindow` (id, title, app id), in open order. Sent on connect and when one opens, closes, navigates or is retitled ([Wayland capture](../PORTALS.md#wayland-capture)) |
@@ -297,6 +302,22 @@ Callbacks (engine → compositor):
   `ReclaimResources`.
 - `domicile_engine.h` is the full ABI, including the lifetime calls.
 
+### One header, two ships
+
+- The compositor's side of the ABI is generated from the headers
+  (`domicile_engine.h` and `domicile_engine_spike.h`) by bindgen in its build
+  script, with the configuration in `platform/core/engine-abi`. No struct,
+  callback, constant or signature is restated in Rust.
+- The compositor and the engine ship separately, and a compositor must work
+  with the engine released before it. So a released struct, constant, typedef
+  or function signature never changes, and `DomicileEngineCallbacks` only grows
+  at the end: an older engine reads the prefix it knows. Removing an item is
+  fine. Add a new struct with a new function or callback instead of changing
+  one.
+- `test/cargo/tests/rust-engine-abi-only-grows.sh` enforces that
+  against the headers of the engine the base commit pins
+  (`engine-release.nix`'s `commit`).
+
 ### Buffer import
 
 The browser imports each dmabuf. The producer submits its own frames.
@@ -315,8 +336,11 @@ The browser imports each dmabuf. The producer submits its own frames.
    window blank until it was replaced.
 4. The producer calls `gpu::ClientSharedImage::ImportUnowned`, builds its own
    `viz::TransferableResource` and submits its own `CompositorFrame`.
-5. Viz returns the resource through the producer's own sink, which fires
-   `released`.
+5. Viz returns the resource through the producer's own sink. A draw viz
+   already issued may still read it, so the engine asks the browser to answer
+   once viz's GPU passes the sync tokens it came back with (`WaitForReads`),
+   then fires `released`. Released sooner, the compositor's next copy into it
+   tears the frame that draw shows.
 
 Decisions:
 
@@ -387,7 +411,7 @@ over the window is in the frames.
   rebase. The generated lists (`runtime_enabled_features.json5`, the `json5`
   name lists, `.gni` bindings lists, `BUILD.gn` source lists) are what
   conflict. Count edited files from the patch headers (see the
-  [package README](/packages/domicile-engine/README.md#why-a-patch-series)).
+  [package README](/platform/core/engine/README.md#why-a-patch-series)).
 
 ## Plan
 
@@ -395,7 +419,7 @@ Ozone/DRM is tracked in [A-DESKTOP-ON-A-TTY.md](A-DESKTOP-ON-A-TTY.md). Open
 items:
 
 - [x] **shm clients on a GPU.** The compositor copies each shm frame into one
-      of its own GBM buffers (`packages/domicile-compositor/src/uploads.rs`)
+      of its own GBM buffers (`platform/core/compositor/src/uploads.rs`)
       and submits it like a dmabuf. The compositing guards drive a `wl_shm`
       client on `crux`'s render node
       ([WINDOW-COMPOSITING.md](WINDOW-COMPOSITING.md#wl_shm-clients-on-a-gpu)).

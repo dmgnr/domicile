@@ -75,29 +75,58 @@ reconciled once per profile: each gets every extension, switched on or off
 in it. An extension the user installs in one profile goes into the others
 too, from the Web Store or its unpacked directory, and one they uninstall
 leaves them all. A profile whose `browser.profiles.<id>.extensions` names its
-extensions has those on and the rest off, and the user cannot switch them.
-One that names none starts each extension on, or off in a private profile,
-the first time it is installed there, and the user switches it from then on
-(`BrowserProfileRegistry` in
+extensions has those on and the rest off, and the engine refuses to switch
+them: a shell switches one with a temporary change to that list instead
+(`domicile.config.setOverride`, [SETTINGS.md](/docs/SETTINGS.md#temporary-changes)),
+which lasts until the desktop restarts or the config changes the list. One
+that names none starts each of the config's extensions on, or off in a
+private profile, the first time it is installed there. One the user installs
+starts off in every profile, for the shell to ask which profiles it goes on
+in. The user switches either from then on (`BrowserProfileRegistry` in
 `chrome/browser/domicile/domicile_browser_profiles.h`). See
 [BROWSER-PROFILES.md](BROWSER-PROFILES.md).
 
-The Settings app removes extensions by editing these lists, and switches
-extensions on and off through `chrome.management`
-([SETTINGS.md](/docs/SETTINGS.md)).
+An extension's [settings](#settings) are the same in every profile: setting
+one from the Settings app or the tray sets it in every loaded profile's copy
+(`BrowserProfileRegistry::ConfigureEverywhere`), and a copy installed later
+takes up the shell profile's.
+
+The Settings app removes extensions by editing these lists. It has no
+switch for an extension as a whole: its Profiles page and the tray's menu
+switch it in one profile, through `set_extension_enabled` with a `profile`, or
+through a change of that profile's `extensions` list when the list switches it
+(`switchInConfig` in `sdk`'s `desktop/config.ts`). A folder loaded from
+the Extensions page asks which profiles to turn it on in, and Cancel
+uninstalls it ([SETTINGS.md](/docs/SETTINGS.md)).
 
 #### From the Settings app
 
 A home-manager config is read-only, so the Settings app also installs and
 uninstalls through the engine's command socket, relayed by
 `domicile-app-host` and `domicile`
-([CONTROL-CHANNEL.md](/packages/domicile-engine/docs/CONTROL-CHANNEL.md#command-socket)):
+([CONTROL-CHANNEL.md](/platform/core/engine/docs/CONTROL-CHANNEL.md#command-socket)):
 
 | Command | Does |
 |---|---|
 | `load_unpacked` | `UnpackedInstaller::Load` on an absolute directory, picked in the `FileChooser` portal. It is not recorded in `domicile.extensions.added`, so reconciling leaves it, and Chromium loads it again on every start. |
 | `uninstall_extension` | `UNINSTALL_REASON_USER_INITIATED`. Refuses an id in `domicile.extensions.added`, which reconciling would install again. |
 | `config_extensions` | The ids in `domicile.extensions.added`. The app shows no uninstall button for these unless the config is writable and lists the id. |
+
+`domicile load-extension <directory>` sends the same `load_unpacked` from a
+terminal, through the control socket, and prints the id
+([CLI.md](/docs/CLI.md#domicile-load-extension-directory)). For a directory
+already loaded, `UnpackedInstaller::Load` reloads the extension in place with
+the same id, so an extension author picks up an edit without a restart.
+
+`load_unpacked` loads into the default browser profile first. Then:
+
+- Each profile with an unpacked copy of the extension reloads it from the same
+  directory, which is another one when an extension with a manifest `key`
+  moved. A copy from the Web Store stays.
+- Each other running profile installs it
+  ([BROWSER-PROFILES.md](BROWSER-PROFILES.md#engine)).
+- The reply follows the default profile's load. Another profile's failure is
+  logged.
 
 Chromium disables unpacked extensions outside developer mode
 (`DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION`). The installer sets
@@ -264,6 +293,55 @@ interface DomicileExtension {
   panel), but ask for no user gesture, which the desk's clicks lack. Phantom
   opens in its side panel by default from 26.37.
 
+- **Commands** (`chrome.commands`). The browser matches the keys in a page and
+  runs the command there, unless the shell listens for
+  `extensioncommandpressed`:
+
+  ```ts
+  // DomicileHost
+  readonly extensionCommands: string | null; // JSON, with extensioncommandschanged
+  onextensioncommandpressed: EventHandler; // data: JSON of id, name, profile
+  runExtensionCommand(id: string, name: string): void;
+  ```
+
+  - `extensionCommands` has every extension with commands, with an action or
+    without, each with the keys `CommandService` assigned at install
+    (`CommandsOf` in `domicile_extension_menus.cc`). It is JSON, as a window's
+    `menu` is, so it needs no interface per row. `CommandService` keeps Chrome's
+    own accelerators from extensions, and a patch lifts that: a desk has none.
+    The shell's own are those `reserveExtensionKeys` names, refused where the
+    keys are looked up, as they are known only after an extension installs.
+  - `runExtensionCommand` does what `ExtensionKeybindingRegistry` does for a
+    key: it grants `activeTab` on the active tab, then sends
+    `commands.onCommand` with that tab.
+  - A command's keys never go to the page. `PreHandleKeyboardEvent` finds the
+    command in the page's profile and asks every shell document; when none
+    listens, the browser runs it on that page, if the page is still there.
+    Chrome's registry on the shell's window binds none (patch 0283).
+  - `_execute_action` goes through Chrome's `ExtensionActionRunner`, and asks
+    the shell for the popup as `action.openPopup()` does. With no active tab it
+    is `activateExtension`.
+  - Over a private page the extension is not allowed in, nothing runs.
+- **The action's menu** (`chrome.contextMenus`, the `action` context):
+
+  ```ts
+  // DomicileHost
+  extensionMenu(id: string): Promise<string>;
+  runExtensionMenuItem(item: number): void;
+  ```
+
+  - Chrome's `ContextMenuMatcher` picks the items, as for a toolbar button's
+    menu, and the entries are an Electron menu's, so a shell reads both with
+    `appMenu`.
+  - Ids go up from one menu to the next, so an entry of an old menu is never
+    taken for one of the newest.
+  - `MenuManager::ExecuteCommand` runs an entry on the active tab: it grants
+    `activeTab`, flips a checkbox, and sends `contextMenus.onClicked`.
+- **A page's context menu.** `domicile-context-menu` carries the items that
+  match the click as `extensionItems`, and `runExtensionItem(id)` runs one for
+  that click, with its link, selection and frame
+  (`WebViewGuest::SetExtensionMenus`). Only a tab's menu has any: an
+  extension's popup is in no tab.
 - **Every installed extension** reaches the shell too, for a menu that
   switches and configures them, as chrome://extensions does. The SDK gives it
   as `domicile.extensions.installed` (`on("installed")`), with `setEnabled`,
@@ -288,10 +366,10 @@ interface DomicileExtension {
   - The list is resent once per burst of changes: an install, a load, a pref
     or permission change, a new config, a loaded icon.
   - Manganese draws it as the tray's menu: see
-    [TOP-BAR.md](/packages/shell-manganese/docs/TOP-BAR.md#tray).
+    [TOP-BAR.md](/shells/manganese/shell/docs/TOP-BAR.md#tray).
 
-SDK side: the `DomicileHost` types in `packages/chrome-sdk`, and the tray,
-its menu and popup panel in `packages/manganese-bar-module-tray/src/`.
+SDK side: the `DomicileHost` types in `platform/sdk/core`, and the tray,
+its menu and popup panel in `shells/manganese/bar-modules/tray/src/`.
 
 ### Tabs
 
@@ -350,7 +428,46 @@ Mutations:
 | `tabs.getZoomSettings`, `setZoomSettings` | The guest's zoom mode, kept by Chrome's `ZoomController` as for a Chrome tab. `manual` keeps the page at the default zoom and reports the factor; the PDF viewer zooms its own pages this way. Manual and per-tab modes end when the page navigates away. |
 | `action.openPopup()` | The shell's tray (above) |
 | `sidePanel.open()`, `sidePanel.close()` | A popup window showing the side panel (above) |
-| `tabs.move`, `group`, `ungroup`, `discard`, `duplicate`, `createSplit`, `unsplit`; `tabs.update`'s `pinned`, `openerTabId`, `autoDiscardable`; `windows.update` bounds and state; any `windows.create` other than a `popup` with one `url` | Error: `not supported on a Domicile desk` |
+| `tabs.group`, `ungroup`; `tabGroups.get`, `query`, `update` | The desk's window (below) |
+| `debugger.attach({tabId})` and its commands | The guest, as a Chrome tab (below) |
+| `tabs.move`, `discard`, `duplicate`, `createSplit`, `unsplit`, `detectLanguage`; `tabGroups.move`; `tabs.update`'s `pinned`, `openerTabId`, `autoDiscardable`; `windows.update` bounds and state; any `windows.create` other than a `popup` with one `url` | Error: `not supported on a Domicile desk` |
+
+### Tab groups
+
+Claude in Chrome keeps its tabs in a group: `tabs.group`, then
+`tabs.query({groupId})` to find them again. The desk's window keeps groups as
+Chrome's tab strip does (`DeskTabGroups` in
+`//components/domicile:desk_tabs`):
+
+- A tab is in at most one group. A group is gone once its last tab leaves or
+  closes.
+- A new group takes the first color, in Chrome's order, that the fewest
+  groups use.
+- Ids are unique across desks, from 1: Chrome's are never 0, and Claude in
+  Chrome takes a 0 from `tabs.group` as a failure.
+- Only the desk's own window has groups, as Chrome groups only normal
+  windows' tabs. Grouping a popup window's tab fails as in Chrome.
+- `tabs.group` groups tabs of one window. Chrome would move the others into
+  it; a desk moves no tab between windows, so that fails with `not supported
+  on a Domicile desk`.
+- `Tab.groupId` comes from the `CreateTabObject` hook. The desk fires
+  `tabGroups.onCreated`, `onUpdated`, `onRemoved` and `tabs.onUpdated`'s
+  `groupId`.
+- The shell is not told of groups: nothing shows them yet.
+
+### The debugger
+
+Claude in Chrome takes screenshots, clicks, types and runs script through
+`chrome.debugger` on a tab id. Chrome's attach checks walk up from the tab's
+frames through every embedder, and a desk tab's embedder is the shell, on
+`domicile://shell`, which no extension may reach. So every desk tab was
+refused with `Cannot access contents of url "domicile://shell/"`.
+
+Patch 0305 stops the walk at a desk tab's main frame
+(`domicile_desk::IsDeskTab`), as a Chrome tab's main frame is outermost. The
+tab and its frames are still checked, and the shell is never attached to:
+the DevTools target is the guest's own. Off a desk, and for any WebContents
+that is not a desk tab, the checks are Chrome's.
 
 ### Popup windows
 
@@ -420,19 +537,24 @@ relative to the source window and passes `NaN` without them.
 
 ## Not in scope
 
-- `chrome.contextMenus`: the shell draws the context menu, and
-  `domicile-context-menu` carries no extension items.
-- `chrome.commands`: shortcuts belong to the shell. Use `grabShortcut` if
+- Changing a command's keys: a desk has no chrome://extensions/shortcuts. The
+  keys are those Chrome assigned at install.
+- Global commands: `chrome.commands` says which are, and the browser runs
+  a command's keys in pages only. Grab them with `grabShortcut` if
   needed.
+- `chrome.contextMenus` on the shell's own page or a native window.
 - Install, permission and "extension added" bubbles (see Installing).
 
 ## Tests
 
-Engine guards in `packages/domicile-engine/scripts/`:
+Engine guards in `platform/core/engine/scripts/`:
 
 - `guard-extension-installer.sh`
 - `guard-extension-in-private.sh`
+- `guard-extension-reload.sh`
 - `guard-extension-tray.sh`
+- `guard-extension-commands.sh`
+- `guard-extension-page.sh`
 - `guard-extension-open-popup.sh`
 - `guard-extension-side-panel.sh`
 - `guard-webview-content-script.sh`

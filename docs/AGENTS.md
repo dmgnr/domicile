@@ -16,6 +16,9 @@ The user guide's [Agents](use/AGENTS.md) page is the short version of this.
      them through their accessibility trees and their own screenshots, and
      never moves your pointer or types elsewhere. Private browser windows are
      never offered.
+   - Either way, an agent never sees a private window: its desktop
+     `screenshot` blacks each one out, labeled "Contents hidden: private
+     window", and `list_windows` lists it without its title or address.
    - **Remember for Claude Code**, shown with the entire desktop, lets it in
      from then on without asking.
    - Cancel, or a minute without an answer, refuses it.
@@ -27,8 +30,10 @@ The user guide's [Agents](use/AGENTS.md) page is the short version of this.
 4. An agent you cancel or stop is refused from then on, until you ask it to
    try again: its `ask_to_use_desktop` tool, or its next session, asks again.
    After a stop it asks even when it is remembered.
-   An agent done with the desktop ends its own session with
-   `stop_using_desktop`; its next tool call asks again, as its first did.
+   An agent done with the desktop, or about to wait on something else, ends
+   its own session with `stop_using_desktop`. An agent that calls nothing for
+   two minutes is let go the same way. Its next tool call asks again, as its
+   first did; a remembered agent is let in without asking.
 5. **Settings › Agents** lists each agent connected now or remembered, with
    what it reaches and when it was last used. **Stop** ends its sessions;
    **Forget** makes it ask again.
@@ -38,6 +43,58 @@ The user guide's [Agents](use/AGENTS.md) page is the short version of this.
    started before may need a restart.
 
 Agents are refused while the desktop is locked.
+
+Each agent session has its own seat: a pointer and a keyboard that never move
+the user's ([AGENT-SEATS.md](architecture/AGENT-SEATS.md)). `click`,
+`move_pointer`, `drag`, `scroll`, `key`, `type_text` and `focus_window` run on
+it, as `domicile pointer --agent <session>` and the like:
+
+- They reach native windows and browser windows at desk positions, so an
+  agent can draw on a canvas, drag between pages, or use anything else a
+  tree doesn't show. Over the shell they are refused, pointing the agent at
+  the `browser_` tools on window `shell`.
+- One seat drives an app at a time. They are refused in an app the user's
+  keyboard is in, or for the pointer tools, their pointer. A browser window
+  the user's keyboard is in, or another agent holds, refuses them too.
+- The user wins. Their pointer entering an app takes it from the agent's
+  pointer, and their keyboard, from both. In a browser window, the user's
+  press or key takes it. A window the user's keyboard took
+  from the agent, or the shell took with `domicile.seats.takeOver`, refuses
+  the agent's pointer and keys until the shell gives it back.
+- An agent refused a window the user is in, or took from it, can ask for it
+  with `ask_for_window`, saying why. The shell shows the ask on the window.
+  **Hand over** moves the user's keyboard off it and lets the agent's pointer
+  and keyboard use it, until the user clicks or types there again; their
+  pointer passes over a native window meanwhile. **Not now** refuses the agent, which
+  can't ask for that window again for a minute. Unanswered, the ask ends
+  after two minutes.
+- The seat has its own clipboard and middle-click selection. An app the
+  agent types in copies to and pastes from the agent's, never the user's,
+  and the clipboard history leaves them out. They go when the session ends.
+
+Every tool that acts on a window (`close_window`, `key`, `type_text`, and the
+`browser_` and `app_` tools) takes a `window`, by its `list_windows` id, and
+`send_shell` takes `--window <id>` in the words of a command that acts on a
+window. Left out, it acts on the window the agent's own keyboard is in, never
+the user's. Given one, the agent's keyboard takes it first, as `focus_window`
+does, so a window the user is in is refused.
+`send_shell` runs a shell command on that window at once: the compositor sends
+the shell only a command on a window the agent's seat holds, and Manganese runs
+its window commands, such as `move container to workspace <name>` or
+`floating toggle`, that way. A command that acts on the desk rather than a
+window, such as `workspace 2`, is refused.
+The `browser_` and `app_` tools act by ref and run any time. The `browser_`
+tools reach a browser window through DevTools on its own page, which gives
+that page focus of its own: the user's focus stays where it is, and typed
+text goes to the agent's page, never the one the user is typing in.
+A `browser_click` in a window's own page also gives that window the agent's
+seat keyboard, as a hand's click would, so `key` and `type_text` type there.
+
+A file chooser an agent's click or key opens, such as an upload button's,
+goes to the agent, never to a picker in the user's shell. The act says the
+page waits on it, and `browser_choose_files` answers it with absolute paths
+or cancels it. The user's own press or key in that page sends its next
+chooser to the shell again.
 
 ### Agents that sign in
 
@@ -93,7 +150,7 @@ agent ── MCP (stdio) ── domicile mcp ── domicile agent <name> ──
   every portal uses, so a shell draws it with its other dialogs and a shell
   that doesn't know it refuses it like any unknown kind. The answer is
   `PortalAnswer::Agent { reach }`; the compositor drops windows the dialog
-  didn't offer (`portals::agent`).
+  didn't offer (`domicile-agents`).
 - **A session is a capturing session.** `CapturingKind::Agent` carries the
   agent's name, its reach and its last five actions, newest first. The shell
   stops it with the stop every session takes. `domicile mcp` reports each
@@ -103,7 +160,7 @@ agent ── MCP (stdio) ── domicile mcp ── domicile agent <name> ──
 - **Only the whole desk is remembered.** A list of windows means nothing in
   the next session, so `PortalAnswer::Agent { remember }` is refused with
   windows. The compositor keeps remembered agents, by name, with when each was
-  last let in, in `$XDG_STATE_HOME/domicile/agents.json` (`portals::agent`).
+  last let in, in `$XDG_STATE_HOME/domicile/agents.json` (`domicile-agents`).
   A file it can't read remembers nobody, so each agent asks again. Since the
   name is the agent's own word, any agent that calls itself a remembered name
   is let in; remembering trusts the agents the user connects, as the rest of
@@ -119,8 +176,23 @@ agent ── MCP (stdio) ── domicile mcp ── domicile agent <name> ──
   `forget_agent` forgets a name. `domicile list-agents`, `stop-agent` and
   `forget-agent` are the same, and Settings' host calls them on the control
   socket. All three are refused while the desk is locked, and to apps.
-- **Private windows are never offered.** The dialog lists every window but
-  private browser windows, and the engine refuses DevTools on them anyway.
+- **Private windows are never offered, nor seen.** The dialog lists every
+  window but private browser windows, the engine refuses DevTools on them
+  anyway, and `list_windows` lists them with no title or `url`. `screenshot`
+  runs `domicile screenshot --hide-private`: the supervisor asks the engine's
+  command socket for `private_areas` before and after the shot, and blacks out
+  both, so one that moves meanwhile stays hidden. The engine answers each
+  private page the shell shows, and what each element of the shell's marked
+  `data-domicile-private` draws (through open shadow roots), such as a private
+  window's title and tab icon: its box and its descendants', shadows and
+  outlines included, and nothing while it is not drawn, under `opacity: 0` or
+  `visibility: hidden`. A private page's popups, such as a
+  `<select>`'s list, are its own widgets and are blacked out with it. When it can't say, the
+  screenshot is refused. Reading the shell as window `shell`,
+  `browser_snapshot` puts "(hidden: private window)" in place of each marked
+  element, and of any name or value holding a private window's title or
+  address, as a tab's button does; `browser_screenshot` of the shell is
+  refused while it shows a private window.
 - **Signing in is allowed on the desk; the dialog still decides.**
   `domicile mcp --http` is its own OAuth 2.1 authorization server
   (`mcp::oauth`): dynamic registration, PKCE S256 only, and an authorization
@@ -150,7 +222,7 @@ agent ── MCP (stdio) ── domicile mcp ── domicile agent <name> ──
 ## The relay
 
 Agents on the web, such as claude.ai, connect from the internet, and most
-desks are behind a router. `domicile-relay` (`packages/domicile-relay`, `nix
+desks are behind a router. `domicile-relay` (`platform/agents/relay`, `nix
 run .#relay`) runs on a server and passes their connections to the desk
 without being able to read them:
 
@@ -179,7 +251,7 @@ claude.ai ── TLS for <label>.<zone> ──▶ relay :443 ──── splice
 - **Each address needs its own certificate.** Let's Encrypt allows 50 a week
   per registered domain, so a zone shared by many desks needs to be on the
   Public Suffix List.
-- **The desk's side** (`domicile mcp --relay`, `mcp::web`) keeps its key,
+- **The desk's side** (`domicile mcp --relay`, `domicile_mcp::web`) keeps its key,
   its ACME account and its certificate in
   `$XDG_STATE_HOME/domicile/relay.json`, readable only by its user. It gets
   the certificate from Let's Encrypt with TLS-ALPN-01: the authority connects
@@ -190,12 +262,19 @@ claude.ai ── TLS for <label>.<zone> ──▶ relay :443 ──── splice
   quiet connection isn't dropped. Each connection's TLS ends on the desk, and
   what's inside goes to the HTTP server on 127.0.0.1.
 - **Domicile's own relay is `mcp.domicile-desktop.com`,** on fly.io
-  (`packages/domicile-relay/fly.toml`), deployed by `.github/workflows/relay.yml`
+  (`platform/agents/relay/fly.toml`), deployed by `.github/workflows/relay.yml`
   each time main changes it. Set up once: `fly apps create domicile-relay`,
-  `fly ips allocate-v4`, and the repository secret `FLY_API_TOKEN` from `fly
-  tokens create deploy -a domicile-relay`. Anyone can run another: it needs
+  `fly ips allocate-v4`, and the `publish` environment's secret
+  `FLY_API_TOKEN` from `fly tokens create deploy -a domicile-relay`. Anyone can run another: it needs
   two plain TCP ports, a wildcard DNS name for the zone, and one process,
   since a desk and the agents reaching it must meet on the same relay.
+- **`--timings` says where an agent's call waits.** As each client's
+  connection ends, the relay says on stderr when it reached each step (its
+  hello, asking the desk, the desk opening) and when each burst of bytes went
+  each way, from its being accepted, on the relay's clock. It says no
+  address and nothing sent, only sizes. Domicile's relay runs without it;
+  add it to the `CMD` in `platform/agents/relay/Dockerfile` while looking
+  into a slow agent, and read it with `fly logs -a domicile-relay`.
 
 ## Shells
 

@@ -1,0 +1,73 @@
+// Copyright 2026 Connor Prussin
+// SPDX-License-Identifier: MIT
+
+module domicile.mojom;
+
+import "services/viz/public/mojom/compositing/frame_sink_id.mojom";
+import "services/viz/public/mojom/compositing/local_surface_id.mojom";
+import "ui/gfx/geometry/mojom/geometry.mojom";
+
+// Why a brokered frame sink ended.
+enum FrameSinkEnd {
+  // Its producer destroyed it: the window closed. Also the answer for a sink
+  // never brokered.
+  kClosed,
+  // Its producer disconnected: the compositor went away. A new compositor
+  // brokers the same app ids again.
+  kProducerGone,
+};
+
+// Renderer to browser: tells a page which surface to embed, and when it is
+// gone.
+//
+// The browser allocates the FrameSinkId, in its own namespace (client id 0).
+// blink.mojom.EmbeddedFrameSinkProvider rejects ids not in the calling
+// renderer's namespace, so the id must come from the browser, as RemoteFrame's
+// does. The page allocates the LocalSurfaceId as embedder, and its
+// embed_token is the capability handed to the producer.
+interface ExternalSurfaceProvider {
+  // The page has allocated `local_surface_id` and will show `size` of the
+  // surface under its own frame sink `parent_frame_sink_id`, so BeginFrames
+  // reach the producer.
+  //
+  // Replies with the brokered FrameSinkId, which the page combines with its
+  // LocalSurfaceId into the SurfaceId to embed. The reply waits until a
+  // producer has a sink for this app, because an <app> element can exist
+  // before its client window. Null if the connection drops first.
+  //
+  // Also null, at once, for an embed token used on a frame sink whose producer
+  // disconnected. Viz would refuse it on the new sink.
+  //
+  // Naming another window's surface gains nothing: the page allocated the
+  // LocalSurfaceId, so no producer submits to the resulting surface.
+  //
+  // `parent_frame_sink_id` must be one of the calling renderer's frame sinks.
+  // Any other parent is a bad message.
+  //
+  // `app_id` selects the window when a page shows several.
+  //
+  // `scale` is device pixels per CSS pixel, passed to the producer so it can
+  // configure the client in logical pixels. `zoom` is the element's CSS
+  // `zoom`, which the client draws at on top of `scale`.
+  Embed(string app_id,
+        viz.mojom.FrameSinkId parent_frame_sink_id,
+        viz.mojom.LocalSurfaceId local_surface_id,
+        gfx.mojom.Size size,
+        double scale,
+        double zoom)
+      => (viz.mojom.FrameSinkId? frame_sink_id);
+
+  // Replies once the browser no longer brokers `frame_sink_id`, saying why.
+  // Replies at once if it is not brokered.
+  //
+  // A restarted compositor reuses app ids, and viz refuses one embed token on
+  // two frame sinks, so on kProducerGone the page needs a new LocalSurfaceId
+  // before it embeds that app again.
+  WaitForEnd(viz.mojom.FrameSinkId frame_sink_id) => (FrameSinkEnd end);
+
+  // Whether the element this pipe embeds for is in its page. The producer
+  // hears when no element in a page shows its surface, so a closed window's
+  // last frame stays only while one does. An element starts out shown; one
+  // that goes away, closing this pipe, no longer shows anything.
+  SetShown(bool shown);
+};

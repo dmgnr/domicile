@@ -1,0 +1,76 @@
+{
+  "bin": {
+    "domicile-builder": "./src/main.ts"
+  },
+  "dependencies": {
+    "@domicile-desktop/sdk-vite": "workspace:*",
+    "vite": "catalog:",
+    "zod": "catalog:"
+  },
+  "description": "Builds a shell module from a user's TypeScript or JavaScript entry: installs what it imports, bundles it against Domicile's own packages, and caches the result.",
+  "devDependencies": {
+    "@cprussin/tsconfig": "catalog:",
+    "@domicile-desktop/manganese": "workspace:*",
+    "@pandacss/dev": "catalog:",
+    "@types/bun": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "bun": ">=1.4.2"
+  },
+  "files": [
+    "src/**",
+    "!src/**/*.test.ts"
+  ],
+  "license": "MIT",
+  "name": "@domicile-desktop/builder",
+  "policy": {
+    "capabilities": {
+      "network": "The shell dev server: serves the shell and passes Vite's hot updates to it over HTTP.",
+      "process": "Runs Bun again to build in a child process."
+    },
+    "endpoints": {
+      "http://shell": {
+        "kind": "not-fetched",
+        "why": "The builder's dev server parses each request's path against this placeholder base. Never fetched."
+      }
+    },
+    "eval": {
+      "import(await bundled(entry, domicile))": {
+        "files": {
+          "src/evaluate.ts": 1
+        },
+        "why": "Loads the shell entry it just bundled, to read its exports."
+      },
+      "import(module)": {
+        "files": {
+          "src/evaluate.ts": 1
+        },
+        "why": "Loads a shell's own build options file."
+      }
+    },
+    "layer": "sdk",
+    "network": {
+      "files": {
+        "src/serve.ts": 1
+      },
+      "why": "The shell dev server: serves the shell and passes Vite's hot updates to it over HTTP."
+    },
+    "programs": {
+      "{}": {
+        "files": {
+          "src/main.ts": 1
+        },
+        "why": "Runs bun, as its own executable (process.execPath): bun add --ignore-scripts and bun install --ignore-scripts --frozen-lockfile, which download from the npm registry the packages a shell imports, at whatever version the shell names (unpinned unless the shell's lockfile pins them). Install scripts never run."
+      }
+    }
+  },
+  "private": true,
+  "scripts": {
+    "test:types": "tsc --noEmit",
+    "test:unit": "bun test"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

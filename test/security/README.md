@@ -1,0 +1,156 @@
+# @domicile-desktop/test-security
+
+The security gate. Security, like code quality, is enforced by checks; the
+security checks are backed by a policy, and only a change to that policy needs a
+person's approval. So the gate does two things:
+
+- It **refuses** code that does what its package's policy does not allow, or
+  what no policy may. No signature passes it: fix the code, or change the policy.
+- It **holds** a change to the policy, or to what enforces it, until a person
+  signs an approval of the pull request's head.
+
+Code is checked against the policy at the pull request's head, so a pull request
+that adds a call and the policy entry allowing it asks only for a signature of
+the policy change.
+
+```sh
+bun run turbo test --filter=@domicile-desktop/test-security
+```
+
+## How it runs
+
+- `.github/workflows/security-gate.yml` runs `src/main.ts` from main's checkout
+  on `pull_request_target`, and again on each new comment.
+- It reads the pull request as data: `git diff` against main and its comments.
+  A pull request into any other branch fails: a status belongs to a commit,
+  so a head judged against another base would pass into main too.
+  It never installs, builds or runs anything from the pull request.
+- The `domicile-gate` GitHub App posts the `security-gate` commit status. Main's
+  ruleset requires it from that app, with no bypass. The app's key is in the
+  `gate` environment, which only main may use.
+- The workflow's own job passes whenever the gate ran: the verdict is only in
+  the status. A job that shares the status's name would hold a stale failure,
+  since a comment's run reports its check on main, not on the pull request.
+
+## Findings
+
+### Held for a signature
+
+| Rule | Flags |
+|---|---|
+| `sensitive-path` | A change to `.github/` (CI, its scripts and secrets' users), to `test/security/` (the gate), an entry added to, or changed in, a package's `package.json` `policy`'s `endpoints`, `files`, `env`, `programs`, `eval`, `globals` or `network` (what a package may use, name or hold unreadable; an entry only removed goes through), to what configures what CI runs, installs or updates (`turbo.json`, `bunfig.toml`, `renovate.json`, `.gitattributes`, `.gitmodules`, `.npmrc`), or to the check that proves a generated file. Code-quality settings, such as lint rules, layers, cluster reasons or the clone baseline, are not security policy and change freely. |
+| `engine-footprint` | An engine patch that edits a Chromium directory not in `engine-footprint.json`. |
+| `engine-network` | An engine patch that edits Chromium's network, sync, crash, metrics, update or sign-in code. |
+| `dynamic-code` | An added `eval(`, `new Function(` or shell `eval` in a file no syntax reader parses, such as a shell script. In TypeScript, JavaScript, Rust and C++ the policy's `eval` list covers it instead. |
+| `new-dependency` | A package new to `bun.lock`, or a crate from crates.io or git new to `Cargo.lock`. A new version passes. |
+| `install-script` | A change to `trustedDependencies`, which lets a dependency run scripts on install. |
+| `build-script` | A new `build.rs`, or a change to a crate's `build` or `proc-macro`. |
+| `flake-input` | A `flake.lock` input that is new or whose origin changed. A new revision passes. |
+| `nix-fetch` | In a `.nix` file: a URL to a new place (host and first two path segments), another fetcher, or a new fixed-output derivation. |
+
+### Refused
+
+| Rule | Flags |
+|---|---|
+| `new-env` | Shipped code that reads an environment variable its package's `package.json` policy doesn't list in `env` for that file, or more often than it counts there ([docs/PACKAGE-POLICY.md](/docs/PACKAGE-POLICY.md)). A name built at run time is `{}`. |
+| `new-program` | Shipped code that starts a program its package's policy doesn't list in `programs` for that file, or more often than it counts there. A name built at run time is `{}`. |
+| `new-eval` | Code, shipped or not, that runs code from a string where its package's policy doesn't list that exact call for that file in `eval`. |
+| `new-global` | Shipped code that reaches a global by a computed name where its package's policy doesn't list that exact access for that file in `globals`. |
+| `new-network` | Shipped code that uses the network in a file its package's policy `network` doesn't list, or more often than it counts there. |
+| `new-endpoint` | Shipped desktop code that names a URL its package lacks in its policy, where each endpoint also says its kind and why it is reached (a test fails on one that doesn't). Query and fragment are dropped and interpolations read `{}`; reserved test hosts and loopback are not endpoints. |
+| `binary-file` | A binary file, other than an image, video or font, that its package's policy does not pin in `files`. |
+| `encoded-text` | In JS or TS: `String.fromCharCode`, `atob(` or a `\x` escape, in a file its package's policy does not pin. |
+| `encoded-blob` | A base64 run of 200 characters or a hex run of 128, in a file its package's policy does not pin. |
+| `minified` | In JS or TS: an added line over 1000 characters, in a file its package's policy does not pin. |
+| `symlink` | A symlink its package's policy does not pin. |
+| `submodule` | A submodule. |
+| `hidden-text` | A bidi control or an invisible character. |
+| `lookalike-url` | A URL whose host holds a character outside ASCII. |
+| `unusual-name` | A file name with a control character in it. |
+
+A file pinned in its package's policy `files` is pinned by the sha256 of its
+contents (of its target, for a symlink), by its path in the package, with why it
+has to be that way. Changing the file changes its hash, so a new version is a
+policy change too. The tree test fails on a pin that names no file, the wrong
+hash or no reason.
+
+Generated files (`GENERATED` in `src/unreadable-code.ts`) and docs (`*.md`)
+are not read for the line rules.
+
+## Approving
+
+```sh
+nix run github:cprussin/domicile#approve -- <pull request>
+# or, from a checkout after `bun install`:
+test/security/scripts/approve.sh <pull request>
+```
+
+- Shows, in order (`src/approve-view.ts`): the pull request's title, author
+  and description; first, what fails whatever is signed, if anything, by rule
+  and file; a list of what needs approval; each package's policy
+  changes, read as sentences (`src/policy-changes.ts`): what it may now do,
+  no longer does, or does for a new reason, with the why, what to check and
+  the lines that use it (for an entry of `env`, `programs`, `eval`, `globals`
+  or `network`, every place the package's code uses it at the head, read from
+  its syntax tree by `src/uses.ts`); the new dependencies, with their versions; each
+  other file with a finding, refused ones first in red with how to fix them,
+  held ones with what to check (`src/rules.ts`), and its diff;
+  and last everything else, including the policy files' raw diffs, so nothing
+  the sentences leave out goes unseen. Every policy key has a describer or is
+  marked as no security matter, which the types require, and a key the schema
+  doesn't know stops the report rather than go unshown. Text from the pull
+  request is shown with its control, bidi and zero-width characters as text.
+  While anything is refused it offers nothing to sign, since no signature
+  passes it. Otherwise it signs `domicile-gate approve`, the repository, the pull request and
+  the findings' fingerprint with your GPG key, and posts the signature as a
+  comment.
+- It finds them itself, without waiting on the gate's run: it fetches the pull
+  request's commits into a partial clone under `~/.cache/domicile-approve`
+  (commits and trees, and only the file contents the checks read) and runs
+  `src/findings.ts`, the gate's own checks, against them with the policy of
+  the flake it was run from: main, for `github:cprussin/domicile#approve`, or
+  of the checkout `scripts/approve.sh` is in. If
+  it can't, it says why and shows GitHub's diff alone.
+- It lasts as long as what the findings judged (`src/held-fingerprint.ts`):
+  each finding's rule and path, and its subject, which is exactly what it
+  judged, such as the new dependency names or a package's policy keys before
+  and after, or else the file's contents at the merge base and at the head.
+  Merging the base branch in, fixing a conflict elsewhere, refreshing a hash or
+  changing code that no finding is about keeps it. A change to anything a
+  finding judged ends it, on either side: so does carrying the same change onto
+  a base where that file differs. The fingerprint names neither the head nor
+  the base, but the signature names the pull request, so it can't be reused on
+  another. A signature of a head, as approvals were signed before, still
+  approves that head, or a write-back on it: see below.
+- `approvers.txt` lists the primary key fingerprints that may approve. Their
+  public keys are downloaded on each run, so an extended or new subkey needs no
+  change here.
+
+## Write-backs
+
+Some pull request runs commit something they computed, such as the engine
+repin after a build. [Write back](/.github/workflows/writeback.yml) pushes that
+one commit and stamps it with a `domicile-writeback` status from the
+`domicile-gate` app, then runs the gate again. An approval of the commit under
+it carries over when the write-back:
+
+- has the stamp, which no pull request's own workflow can post, since the app's
+  key is only in the `gate` environment;
+- sits on the commit the run ran, which `writeback-apply.sh` checks against
+  GitHub's record of the run, so only approved code made it; and
+- needs no approval itself: one parent, and no finding between that parent
+  and it.
+
+A write-back on top of a write-back carries over the same way. Anything else
+on top, including a write-back that has a finding of its own, needs a new
+approval of the head (`src/writeback-chain.ts`).
+
+## Setup
+
+- A GitHub App `domicile-gate`, installed on this repository, with only
+  "Commit statuses: write". Its client ID is the `GATE_APP_CLIENT_ID` variable
+  and its private key the `GATE_APP_PRIVATE_KEY` secret, both in the `gate`
+  environment.
+- The `gate` environment's deployment branches: `main` only.
+- A ruleset on main: require the `security-gate` status from `domicile-gate`,
+  with an empty bypass list.

@@ -1,0 +1,112 @@
+// Copyright 2026 Connor Prussin
+// SPDX-License-Identifier: MIT
+
+// One client window on the desktop, as `DomicileHost.windows` lists it: what
+// the compositor has said about it so far. Replaced, never edited: a change to
+// any window is a new `windows` array and a `windowschanged` event.
+[
+    Exposed=Window,
+    RuntimeEnabled=DomicileControlChannel
+] interface DomicileWindow {
+  readonly attribute DOMString appId;
+  // Empty until the client names itself.
+  readonly attribute DOMString title;
+  // The client's Wayland app id, which names its desktop entry. Empty when the
+  // client set none.
+  readonly attribute DOMString desktopId;
+  // The window's identifier on ext-foreign-toplevel-list-v1, which a capture
+  // tool such as `grim -T` names it by. Fixed for the window's life. Null for
+  // a popup, which is not listed.
+  readonly attribute DOMString? toplevelId;
+
+  // The process that connected the window's client, as the kernel recorded
+  // it. The client cannot forge these, unlike the fields above. Null for a
+  // popup: read its parent's.
+  readonly attribute long? pid;
+  readonly attribute unsigned long? uid;
+  readonly attribute unsigned long? gid;
+  // The inode of the process's pidfd, which tells a reused pid apart. Null on
+  // kernels without pidfs (before Linux 6.9).
+  readonly attribute unsigned long long? pidfdInode;
+  // Whether the client connected through a sandbox engine's
+  // wp_security_context_v1 listener. A sandboxed client sees no clipboard
+  // or screen capture globals. Null for a popup.
+  readonly attribute boolean? sandboxed;
+  // What the sandbox engine said about the client, such as `org.flatpak`, its
+  // app id and its instance id. Null where it said nothing, or for no sandbox.
+  readonly attribute DOMString? sandboxEngine;
+  readonly attribute DOMString? sandboxAppId;
+  readonly attribute DOMString? sandboxInstanceId;
+
+  // The size the client last committed, in CSS pixels; null until it has
+  // committed one.
+  readonly attribute double? width;
+  readonly attribute double? height;
+
+  // The limits the client asked for; null where it asked for none.
+  readonly attribute double? minWidth;
+  readonly attribute double? minHeight;
+  readonly attribute double? maxWidth;
+  readonly attribute double? maxHeight;
+
+  // The client gave the window a parent or a fixed size, so shells float it
+  // at its first frame's size.
+  readonly attribute boolean dialog;
+  // The client asked to draw its own frame (client-side decorations).
+  readonly attribute boolean clientFrame;
+  // The synced frame to set as its `<app frame>`, in the same update as the
+  // move that came with it. 0 until the compositor syncs a frame. Moves name
+  // frames only for a page that called syncFrames().
+  readonly attribute unsigned long frame;
+  // The window this one is a dialog for (xdg_toplevel.set_parent), following
+  // every change; null for none, and for a popup. When the parent closes, this
+  // names the parent's own parent.
+  readonly attribute DOMString? transientFor;
+  // The page anchor the client asked to lay the window out at
+  // (domicile_toplevel_anchor_v1), following every change; null for none, and
+  // for a popup. The name means what the shell says it does. A shell with no
+  // anchor of that name lays the window out as any other.
+  readonly attribute DOMString? anchor;
+  // Where the launch whose activation token the window answered started, as
+  // DomicileHost.spawn's `from` named it, such as "launcher"; the latest when
+  // it answered several. Null for none: a window nothing launched, and one
+  // whose client never activates with the token it was started with.
+  readonly attribute DOMString? launchedFrom;
+  // The compositor dropped the window's request for the keyboard (a token
+  // from before the keyboard last moved, or a stale one), and the window has
+  // not had the keyboard since. False while it holds the keyboard.
+  readonly attribute boolean urgent;
+  // The id of the agent seat (DomicileHost.seats) holding the window, whose
+  // pointer or keyboard is in it; null when it is the user's, as every window
+  // no agent holds is.
+  readonly attribute DOMString? heldBy;
+  // The client holds a zwp_keyboard_shortcuts_inhibitor_v1. While the window
+  // has the keyboard, the desktop's shortcuts are its keys: grabbed chords
+  // reach it, and a shell's own key listeners should let keys through.
+  readonly attribute boolean inhibitsShortcuts;
+
+  readonly attribute DomicileCursorShape cursor;
+  // A cursor the client drew itself, as a CSS `cursor` value to set on its
+  // element in place of `cursor`; null while it uses a named one.
+  readonly attribute DOMString? cursorImage;
+
+  // A popup's parent window and its place relative to it, and whether it
+  // grabbed the pointer; null and false for a toplevel.
+  readonly attribute DOMString? parent;
+  readonly attribute double? x;
+  readonly attribute double? y;
+  readonly attribute boolean grab;
+
+  // What the client asked the pointer to do while it is over the window:
+  // "lock" it in place, as a game turning its camera does, or "confine" it to
+  // the window; null for neither. Offered only for the window under the
+  // pointer. The shell decides whether to grant it, and says so with
+  // DomicileHost.pointerConstrained(); only then is the client told.
+  readonly attribute DOMString? pointerConstraint;
+
+  // The part of the window `pointerConstraint` holds the pointer to, as boxes
+  // in the window's own coordinates, which `width` and `height` measure; null
+  // for all of it. The client sets it for a confinement, and for a lock it
+  // says where the pointer may be when the lock takes hold.
+  readonly attribute FrozenArray<DOMRectReadOnly>? pointerRegion;
+};
